@@ -1,15 +1,18 @@
-use crate::config::atomic_write_bytes;
+use crate::config::{atomic_write_bytes, resolve_home_dir};
 use crate::models::{
     ClaudeIntegrationStatus, ProviderId, ProviderSnapshot, ProviderStatus, UsageWindow,
 };
 use crate::providers::{
-    apply_auto_reset, compute_critical, parse_timestamp_unix, system_time_to_unix,
-    CLAUDE_STALE_SECONDS,
+    apply_auto_reset, compute_critical, find_exe_in_path, parse_timestamp_unix,
+    system_time_to_unix, CLAUDE_STALE_SECONDS, CREATE_NO_WINDOW,
 };
 use chrono::Local;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::process::Command;
 
 pub const STATUSLINE_FILENAME: &str = "claude-statusline.json";
 pub const CHAINED_COMMAND_FILENAME: &str = "claude-chained-command.txt";
@@ -310,6 +313,51 @@ pub fn parse_claude_statusline(
     }
 }
 
+pub fn find_claude_exe() -> Option<PathBuf> {
+    let local_bin = resolve_home_dir().join(".local").join("bin").join("claude.exe");
+    if local_bin.is_file() {
+        return Some(local_bin);
+    }
+    find_exe_in_path("claude.exe")
+}
+
+pub fn parse_claude_auth_plan(raw: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let raw_plan = val
+        .get("planTier")
+        .or_else(|| val.get("subscriptionType"))
+        .and_then(Value::as_str)?
+        .trim();
+    if raw_plan.is_empty() {
+        return None;
+    }
+    let mut chars = raw_plan.chars();
+    let first = chars.next()?.to_uppercase().collect::<String>();
+    Some(format!("{}{}", first, chars.as_str()))
+}
+
+pub async fn poll_claude_plan(claude_exe: &Path) -> Option<String> {
+    let mut cmd = Command::new(claude_exe);
+    cmd.arg("auth")
+        .arg("status")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(Duration::from_secs(10), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_claude_auth_plan(&stdout)
+}
+
 pub fn read_cached_statusline(
     data_dir: &Path,
     installed: bool,
@@ -461,5 +509,21 @@ mod tests {
         .unwrap();
         assert_eq!(restored["statusLine"]["command"], original_cmd);
         assert_eq!(restored["hooks"], original_settings["hooks"]);
+    }
+
+    #[test]
+    fn parses_claude_auth_status_plan() {
+        let sample = r#"{
+            "loggedIn": true,
+            "authMethod": "claude.ai",
+            "subscriptionType": "pro",
+            "planTier": "pro"
+        }"#;
+        assert_eq!(parse_claude_auth_plan(sample).as_deref(), Some("Pro"));
+
+        let fallback = r#"{"loggedIn": true, "subscriptionType": "max"}"#;
+        assert_eq!(parse_claude_auth_plan(fallback).as_deref(), Some("Max"));
+
+        assert!(parse_claude_auth_plan(r#"{"loggedIn": false}"#).is_none());
     }
 }

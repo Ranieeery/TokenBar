@@ -6,7 +6,8 @@ use crate::models::{
 };
 use crate::providers::antigravity::{find_agy_exe, poll_agy_usage};
 use crate::providers::claude::{
-    detect_integration, install_integration, read_cached_statusline, uninstall_integration,
+    detect_integration, find_claude_exe, install_integration, poll_claude_plan,
+    read_cached_statusline, uninstall_integration,
 };
 use crate::providers::codex::{
     find_codex_exe, poll_codex_app_server, read_latest_rollout_snapshot,
@@ -31,6 +32,7 @@ pub struct AppState {
     pub settings: Arc<RwLock<AppSettings>>,
     pub floating_state: Arc<RwLock<bool>>,
     pub claude_snap: RwLock<ProviderSnapshot>,
+    pub claude_plan: RwLock<Option<String>>,
     pub codex_snap: RwLock<ProviderSnapshot>,
     pub agy_snap: RwLock<ProviderSnapshot>,
     pub claude_integration: RwLock<ClaudeIntegrationStatus>,
@@ -69,6 +71,9 @@ impl AppState {
             .unwrap_or_else(|_| ProviderSnapshot::empty(ProviderId::Antigravity, settings.providers.antigravity, ProviderStatus::AwaitingData, None));
 
         cld.enabled = settings.providers.claude;
+        if cld.plan_type.is_none() {
+            cld.plan_type = self.claude_plan.read().ok().and_then(|p| p.clone());
+        }
         cdx.enabled = settings.providers.codex;
         agy.enabled = settings.providers.antigravity;
 
@@ -158,6 +163,31 @@ pub fn reload_codex_from_sessions(app: &AppHandle) {
             }
         }
         let _ = emit_and_sync(app);
+    }
+}
+
+pub async fn poll_claude_plan_and_update(app: &AppHandle) {
+    if !current_settings(app).providers.claude {
+        return;
+    }
+    let Some(exe) = find_claude_exe() else {
+        return;
+    };
+    if let Some(plan) = poll_claude_plan(&exe).await {
+        let state = app.state::<AppState>();
+        let changed = if let Ok(mut g) = state.claude_plan.write() {
+            if g.as_deref() != Some(plan.as_str()) {
+                *g = Some(plan);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if changed {
+            let _ = emit_and_sync(app);
+        }
     }
 }
 
@@ -263,8 +293,14 @@ pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String
         reload_claude_from_disk(app);
     }
 
+    let app_cld = app.clone();
     let app_cdx = app.clone();
     let app_agy = app.clone();
+    let cld_task = tokio::spawn(async move {
+        if settings.providers.claude {
+            poll_claude_plan_and_update(&app_cld).await;
+        }
+    });
     let cdx_task = tokio::spawn(async move {
         if settings.providers.codex {
             reload_codex_from_sessions(&app_cdx);
@@ -277,7 +313,7 @@ pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String
         }
     });
 
-    let _ = tokio::join!(cdx_task, agy_task);
+    let _ = tokio::join!(cld_task, cdx_task, agy_task);
 
     {
         let state = app.state::<AppState>();
@@ -495,6 +531,7 @@ pub fn make_initial_state() -> AppState {
         settings: Arc::new(RwLock::new(settings)),
         floating_state: Arc::new(RwLock::new(false)),
         claude_snap: RwLock::new(claude_snap),
+        claude_plan: RwLock::new(None),
         codex_snap: RwLock::new(codex_snap),
         agy_snap: RwLock::new(agy_snap),
         claude_integration: RwLock::new(claude_integration),

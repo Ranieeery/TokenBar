@@ -2,28 +2,40 @@
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
-  --status-ok: #34d399;
-  --status-ok-bg: rgba(52, 211, 153, 0.14);
-  --status-warn: #fbbf24;
-  --status-warn-bg: rgba(251, 191, 36, 0.14);
-  --status-crit: #f87171;
-  --status-crit-bg: rgba(248, 113, 113, 0.16);
-  --status-muted: #8a8a98;
+  /* Windows 11 Dark Mode WinUI 3 Accent */
+  --accent: #60cdff;
+  --accent-hover: #76d5ff;
+  --accent-active: #4fb9ea;
+  --accent-ink: #000000;
+  --accent-subtle: rgba(96, 205, 255, 0.14);
+  --accent-stroke: rgba(96, 205, 255, 0.32);
 
-  --surface-panel: rgba(26, 26, 31, 0.96);
-  --surface-card: rgba(255, 255, 255, 0.04);
-  --surface-card-hover: rgba(255, 255, 255, 0.065);
-  --surface-pill: rgba(24, 24, 28, 0.91);
-  --border-subtle: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --track-bg: rgba(255, 255, 255, 0.12);
+  /* Surfaces tuned for native DWM Acrylic (DWMSBT_TRANSIENTWINDOW) */
+  --surface-flyout: rgba(32, 32, 32, 0.72);
+  --surface-footer: rgba(20, 20, 20, 0.56);
+  --surface-pill: rgba(32, 32, 32, 0.90);
+  --surface-control: rgba(255, 255, 255, 0.055);
+  --surface-control-hover: rgba(255, 255, 255, 0.088);
+  --surface-control-active: rgba(255, 255, 255, 0.035);
 
-  --text-primary: #f4f4f6;
-  --text-secondary: #a1a1ad;
-  --text-tertiary: #757582;
+  --divider: rgba(255, 255, 255, 0.075);
+  --stroke-window: rgba(255, 255, 255, 0.095);
+  --stroke-control: rgba(255, 255, 255, 0.09);
+  --stroke-top-highlight: rgba(255, 255, 255, 0.12);
+  --track-bg: rgba(255, 255, 255, 0.14);
 
-  --accent: #38bdf8;
-  --accent-soft: rgba(56, 189, 248, 0.16);
+  /* Text hierarchy */
+  --text-primary: rgba(255, 255, 255, 0.94);
+  --text-secondary: rgba(255, 255, 255, 0.64);
+  --text-tertiary: rgba(255, 255, 255, 0.46);
+
+  /* Restrained semantic meter colors */
+  --status-ok: #4cc38a;
+  --status-warn: #f2b84b;
+  --status-crit: #ff6b6b;
+  --status-muted: rgba(255, 255, 255, 0.36);
+
+  --focus-ring: rgba(255, 255, 255, 0.85);
 }
 
 *,
@@ -42,28 +54,35 @@ body {
   user-select: none;
   -webkit-user-select: none;
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
 }
 
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
+/* Healthy percentages stay crisp white; only the bar carries green */
 .level-ok {
-  --level-color: var(--status-ok);
-  --level-bg: var(--status-ok-bg);
+  --bar-color: var(--status-ok);
+  --pct-color: var(--text-primary);
 }
 
 .level-warn {
-  --level-color: var(--status-warn);
-  --level-bg: var(--status-warn-bg);
+  --bar-color: var(--status-warn);
+  --pct-color: var(--status-warn);
 }
 
 .level-crit {
-  --level-color: var(--status-crit);
-  --level-bg: var(--status-crit-bg);
+  --bar-color: var(--status-crit);
+  --pct-color: var(--status-crit);
 }
 
 .level-muted {
-  --level-color: var(--status-muted);
-  --level-bg: rgba(255, 255, 255, 0.08);
+  --bar-color: var(--status-muted);
+  --pct-color: var(--text-tertiary);
+}
+
+:focus-visible {
+  outline: 1.5px solid var(--focus-ring);
+  outline-offset: 1px;
 }

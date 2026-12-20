@@ -11,15 +11,15 @@ pub enum PanelSource {
     Tray,
 }
 
-pub const WIDGET_HEIGHT: i32 = 40;
-pub const PANEL_WIDTH: i32 = 376;
-pub const PANEL_HEIGHT: i32 = 556;
+pub const WIDGET_HEIGHT: i32 = 38;
+pub const PANEL_WIDTH: i32 = 352;
+pub const PANEL_HEIGHT: i32 = 496;
 
 pub fn widget_width_for_count(enabled_count: usize) -> i32 {
     match enabled_count {
-        3 => 252,
-        2 => 172,
-        _ => 92,
+        3 => 228,
+        2 => 156,
+        _ => 84,
     }
 }
 
@@ -31,9 +31,12 @@ mod platform {
     use windows::core::{w, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, BOOL, HMODULE, HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{
-        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+        DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DWMWCP_ROUND,
     };
+    use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFOEXW,
         MONITOR_DEFAULTTONEAREST,
@@ -150,6 +153,30 @@ mod platform {
                 &corner as *const _ as *const c_void,
                 std::mem::size_of_val(&corner) as u32,
             );
+
+            let dark = BOOL(1);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark as *const _ as *const c_void,
+                std::mem::size_of_val(&dark) as u32,
+            );
+
+            let backdrop = DWMSBT_TRANSIENTWINDOW;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                &backdrop as *const _ as *const c_void,
+                std::mem::size_of_val(&backdrop) as u32,
+            );
+
+            let margins = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
         }
     }
 
@@ -555,7 +582,7 @@ mod platform {
                 WebviewUrl::App("widget.html".into()),
             )
             .title("TokenBar")
-            .inner_size(252.0, 40.0)
+            .inner_size(228.0, 38.0)
             .decorations(false)
             .transparent(true)
             .shadow(false)

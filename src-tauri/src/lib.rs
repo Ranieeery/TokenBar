@@ -11,9 +11,9 @@ pub use hook_cli::run_claude_hook_cli;
 
 use commands::{
     current_settings, emit_and_sync, get_snapshot, hide_panel, init_defaults_and_data_dir,
-    install_claude_hook, make_initial_state, poll_agy_and_update, poll_codex_rpc_and_update,
-    refresh_now, reload_claude_from_disk, reload_codex_from_sessions, toggle_panel,
-    uninstall_claude_hook, update_settings, AppState,
+    install_claude_hook, make_initial_state, poll_agy_and_update, poll_claude_plan_and_update,
+    poll_codex_rpc_and_update, refresh_now, reload_claude_from_disk, reload_codex_from_sessions,
+    toggle_panel, uninstall_claude_hook, update_settings, AppState,
 };
 use config::save_settings;
 use notify::{Event, RecursiveMode, Watcher};
@@ -93,6 +93,10 @@ fn spawn_codex_watcher(app: tauri::AppHandle) {
 
 fn spawn_background_pollers(app: tauri::AppHandle) {
     // Initial async fetch in parallel
+    let app_init_cld = app.clone();
+    tauri::async_runtime::spawn(async move {
+        poll_claude_plan_and_update(&app_init_cld).await;
+    });
     let app_init_cdx = app.clone();
     tauri::async_runtime::spawn(async move {
         poll_codex_rpc_and_update(&app_init_cdx).await;

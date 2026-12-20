@@ -17,16 +17,17 @@
 .bar-strip {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   height: 36px;
   padding: 0 3px;
-  border-radius: 7px;
+  border-radius: 4px;
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
   transition:
-    background-color 140ms var(--ease-out),
-    border-color 140ms var(--ease-out),
+    background-color 120ms var(--ease-out),
+    border-color 120ms var(--ease-out),
+    box-shadow 120ms var(--ease-out),
     opacity 90ms var(--ease-out),
     transform 90ms var(--ease-out);
   will-change: opacity, transform;
@@ -40,45 +41,41 @@
 
 .bar-strip.floating {
   background: var(--surface-pill);
-  border-color: var(--border-strong);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  border-color: var(--stroke-window);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 var(--stroke-top-highlight);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .bar-strip:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: var(--border-subtle);
+    background: var(--surface-control);
+    border-color: var(--stroke-control);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   .bar-strip.floating:hover {
-    background: rgba(34, 34, 40, 0.94);
-    border-color: rgba(255, 255, 255, 0.22);
+    background: rgba(40, 40, 40, 0.94);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 8px 24px rgba(0, 0, 0, 0.48),
+      inset 0 1px 0 var(--stroke-top-highlight);
   }
 }
 
 .bar-strip:active {
-  transform: scale(0.975);
+  background: var(--surface-control-active);
+  transform: scale(0.98);
 }
 
 .chip {
   position: relative;
-  width: 76px;
+  width: 70px;
   height: 30px;
-  padding: 4px 7px 5px;
-  border-radius: 5px;
+  padding: 6px 6px 5px;
+  border-radius: 4px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: background-color 140ms var(--ease-out);
-}
-
-.chip + .chip::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  top: 7px;
-  bottom: 7px;
-  width: 1px;
-  background: rgba(255, 255, 255, 0.08);
 }
 
 .chip-top {
@@ -95,10 +92,10 @@
 }
 
 .chip-tag {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  color: rgba(244, 244, 246, 0.86);
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
 }
 
 .stale-dot {
@@ -106,19 +103,19 @@
   height: 4px;
   border-radius: 50%;
   background: var(--status-warn);
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .chip-pct {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--level-color);
+  color: var(--pct-color);
   font-variant-numeric: tabular-nums;
 }
 
 .chip-track {
   width: 100%;
-  height: 3.5px;
+  height: 2px;
   border-radius: 999px;
   background: var(--track-bg);
   overflow: hidden;
@@ -127,22 +124,23 @@
 .chip-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--level-color);
+  background: var(--bar-color);
   transform-origin: left center;
-  transition: width 260ms var(--ease-out), background-color 200ms ease;
+  transition: width 220ms var(--ease-out), background-color 180ms ease;
 }
 
 .empty-chip {
-  width: 82px;
+  width: 76px;
+  padding: 0;
   justify-content: center;
   align-items: center;
-  font-size: 10.5px;
-  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .bar-strip,
-  .chip,
   .chip-fill {
     transition-duration: 0ms;
   }
