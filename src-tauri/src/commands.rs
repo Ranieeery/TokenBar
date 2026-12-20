@@ -6,8 +6,7 @@ use crate::models::{
 };
 use crate::providers::antigravity::{find_agy_exe, poll_agy_usage};
 use crate::providers::claude::{
-    detect_integration, find_bundled_hook_exe, install_integration, read_cached_statusline,
-    uninstall_integration,
+    detect_integration, install_integration, read_cached_statusline, uninstall_integration,
 };
 use crate::providers::codex::{
     find_codex_exe, poll_codex_app_server, read_latest_rollout_snapshot,
@@ -423,10 +422,9 @@ pub fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<AppSnapsh
 #[tauri::command]
 pub fn install_claude_hook(app: AppHandle) -> Result<AppSnapshot, String> {
     let state = app.state::<AppState>();
-    let hook_src = find_bundled_hook_exe().ok_or_else(|| {
-        "Não foi possível localizar tokenbar-hook.exe junto ao executável do TokenBar. Compile o workspace (cargo build --workspace).".to_string()
-    })?;
-    let status = install_integration(&state.claude_dir, &state.data_dir, &hook_src)?;
+    let app_exe = std::env::current_exe()
+        .map_err(|e| format!("Não foi possível localizar o executável do TokenBar: {}", e))?;
+    let status = install_integration(&state.claude_dir, &state.data_dir, &app_exe)?;
     if let Ok(mut g) = state.claude_integration.write() {
         *g = status.clone();
     }

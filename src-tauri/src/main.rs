@@ -2,5 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    tokenbar_lib::run()
+    if std::env::args_os().any(|a| a == "--claude-hook") {
+        tokenbar_lib::run_claude_hook_cli();
+        return;
+    }
+    tokenbar_lib::run();
 }

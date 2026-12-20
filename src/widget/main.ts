@@ -11,6 +11,7 @@ const currentWindow = getCurrentWindow();
 
 let snapshot: AppSnapshot | null = null;
 let floating = false;
+let hiding = false;
 
 function buildTooltip(p: ProviderSnapshot, nowUnix: number): string {
   const pct = formatPercent(p.critical_remaining);
@@ -22,7 +23,7 @@ function buildTooltip(p: ProviderSnapshot, nowUnix: number): string {
 
 function render(): void {
   if (!snapshot) {
-    root.innerHTML = `<div class="bar-strip${floating ? " floating" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar"><div class="chip empty-chip">TokenBar</div></div>`;
+    root.innerHTML = `<div class="bar-strip${floating ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar"><div class="chip empty-chip">TokenBar</div></div>`;
     return;
   }
 
@@ -32,7 +33,7 @@ function render(): void {
 
   if (enabled.length === 0) {
     root.innerHTML = `
-      <div class="bar-strip${isFloat ? " floating" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar">
+      <div class="bar-strip${isFloat ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar">
         <div class="chip empty-chip">TokenBar</div>
       </div>
     `;
@@ -67,7 +68,7 @@ function render(): void {
     .join("");
 
   root.innerHTML = `
-    <div class="bar-strip${isFloat ? " floating" : ""}" role="button" tabindex="0" aria-label="Abrir painel do TokenBar">
+    <div class="bar-strip${isFloat ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="Abrir painel do TokenBar">
       ${chipsHtml}
     </div>
   `;
@@ -103,6 +104,14 @@ async function boot(): Promise<void> {
   await listen<boolean>("tokenbar://floating", (event) => {
     floating = event.payload;
     render();
+  });
+
+  await listen<boolean>("tokenbar://widget-visible", (event) => {
+    hiding = !event.payload;
+    const strip = root.querySelector(".bar-strip");
+    if (strip) {
+      strip.classList.toggle("is-hiding", hiding);
+    }
   });
 }
 

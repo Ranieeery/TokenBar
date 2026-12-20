@@ -4,6 +4,12 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 fn resolve_data_dir() -> Option<PathBuf> {
     if let Ok(override_dir) = env::var("TOKENBAR_DATA_DIR") {
         let trimmed = override_dir.trim();
@@ -24,7 +30,6 @@ fn write_statusline_atomic(data_dir: &Path, bytes: &[u8]) {
 
     if fs::write(&tmp, bytes).is_ok() {
         if fs::rename(&tmp, &target).is_err() {
-            // Fallback on transient Windows sharing violation during concurrent read
             let _ = fs::write(&target, bytes);
             let _ = fs::remove_file(&tmp);
         }
@@ -88,6 +93,9 @@ fn run_chained_command(data_dir: &Path, stdin_bytes: &[u8]) {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
+    #[cfg(windows)]
+    child_cmd.creation_flags(CREATE_NO_WINDOW);
+
     let Ok(mut child) = child_cmd.spawn() else {
         return;
     };
@@ -100,7 +108,7 @@ fn run_chained_command(data_dir: &Path, stdin_bytes: &[u8]) {
     let _ = child.wait();
 }
 
-fn main() {
+pub fn run_claude_hook_cli() {
     let mut buf = Vec::new();
     if io::stdin().read_to_end(&mut buf).is_err() {
         return;

@@ -14,29 +14,33 @@ use std::path::{Path, PathBuf};
 pub const STATUSLINE_FILENAME: &str = "claude-statusline.json";
 pub const CHAINED_COMMAND_FILENAME: &str = "claude-chained-command.txt";
 pub const ORIGINAL_STATUSLINE_FILENAME: &str = "claude-original-statusline.json";
-pub const HOOK_EXE_NAME: &str = "tokenbar-hook.exe";
-
-pub fn hook_exe_dest(data_dir: &Path) -> PathBuf {
-    data_dir.join(HOOK_EXE_NAME)
-}
+pub const HOOK_ARG: &str = "--claude-hook";
 
 pub fn statusline_output_path(data_dir: &Path) -> PathBuf {
     data_dir.join(STATUSLINE_FILENAME)
 }
 
-fn format_command_path(path: &Path) -> String {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    if normalized.contains(' ') {
-        format!("\"{}\"", normalized)
-    } else {
-        normalized
-    }
+pub fn format_hook_command(app_exe: &Path) -> String {
+    let normalized = app_exe.to_string_lossy().replace('\\', "/");
+    format!("\"{}\" {}", normalized, HOOK_ARG)
 }
 
 fn is_tokenbar_statusline(val: &Value) -> bool {
     val.get("command")
         .and_then(Value::as_str)
-        .is_some_and(|cmd| cmd.to_ascii_lowercase().contains("tokenbar-hook"))
+        .is_some_and(|cmd| {
+            let lower = cmd.to_ascii_lowercase();
+            lower.contains(HOOK_ARG) || lower.contains("tokenbar-hook")
+        })
+}
+
+fn extract_exe_from_command(cmd: &str) -> Option<PathBuf> {
+    let trimmed = cmd.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        return Some(PathBuf::from(&rest[..end]));
+    }
+    trimmed.split_whitespace().next().map(PathBuf::from)
 }
 
 fn find_latest_backup(claude_dir: &Path) -> Option<String> {
@@ -57,7 +61,6 @@ fn find_latest_backup(claude_dir: &Path) -> Option<String> {
 pub fn detect_integration(claude_dir: &Path, data_dir: &Path) -> ClaudeIntegrationStatus {
     let settings_path = claude_dir.join("settings.json");
     let settings_exists = settings_path.is_file();
-    let hook_path = hook_exe_dest(data_dir);
     let chained_previous = data_dir
         .join(CHAINED_COMMAND_FILENAME)
         .is_file()
@@ -65,50 +68,62 @@ pub fn detect_integration(claude_dir: &Path, data_dir: &Path) -> ClaudeIntegrati
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
 
-    let installed = if settings_exists {
+    let configured_cmd = if settings_exists {
         fs::read_to_string(&settings_path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
             .and_then(|v| v.get("statusLine").cloned())
-            .is_some_and(|sl| is_tokenbar_statusline(&sl))
+            .filter(is_tokenbar_statusline)
+            .and_then(|sl| sl.get("command").and_then(Value::as_str).map(ToOwned::to_owned))
     } else {
-        false
+        None
     };
+
+    let installed = configured_cmd.is_some();
+    let hook_path = configured_cmd.unwrap_or_else(|| {
+        std::env::current_exe()
+            .map(|p| format_hook_command(&p))
+            .unwrap_or_else(|_| format!("tokenbar.exe {}", HOOK_ARG))
+    });
 
     ClaudeIntegrationStatus {
         installed,
-        hook_path: hook_path.to_string_lossy().to_string(),
+        hook_path,
         settings_exists,
         chained_previous,
         last_backup_path: find_latest_backup(claude_dir),
     }
 }
 
-pub fn find_bundled_hook_exe() -> Option<PathBuf> {
-    if let Ok(current_exe) = std::env::current_exe() {
-        if let Some(dir) = current_exe.parent() {
-            let sibling = dir.join(HOOK_EXE_NAME);
-            if sibling.is_file() {
-                return Some(sibling);
-            }
-            let resource = dir.join("resources").join(HOOK_EXE_NAME);
-            if resource.is_file() {
-                return Some(resource);
-            }
-        }
+pub fn repair_hook_path_if_missing(
+    claude_dir: &Path,
+    data_dir: &Path,
+    app_exe: &Path,
+) -> Option<ClaudeIntegrationStatus> {
+    let settings_path = claude_dir.join("settings.json");
+    let raw = fs::read_to_string(&settings_path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let sl = val.get("statusLine")?;
+    if !is_tokenbar_statusline(sl) {
+        return None;
     }
-    None
+    let cmd = sl.get("command").and_then(Value::as_str)?;
+    let exe_in_cfg = extract_exe_from_command(cmd)?;
+    if exe_in_cfg.is_file() {
+        return None;
+    }
+    install_integration(claude_dir, data_dir, app_exe).ok()
 }
 
 pub fn install_integration(
     claude_dir: &Path,
     data_dir: &Path,
-    hook_src: &Path,
+    app_exe: &Path,
 ) -> Result<ClaudeIntegrationStatus, String> {
-    if !hook_src.is_file() {
+    if !app_exe.is_file() {
         return Err(format!(
-            "Binário auxiliar '{}' não encontrado em {:?}.",
-            HOOK_EXE_NAME, hook_src
+            "Executável do TokenBar não encontrado em {:?}.",
+            app_exe
         ));
     }
 
@@ -116,10 +131,6 @@ pub fn install_integration(
         .map_err(|e| format!("Falha ao criar pasta de dados {:?}: {}", data_dir, e))?;
     fs::create_dir_all(claude_dir)
         .map_err(|e| format!("Falha ao criar pasta Claude {:?}: {}", claude_dir, e))?;
-
-    let hook_dst = hook_exe_dest(data_dir);
-    fs::copy(hook_src, &hook_dst)
-        .map_err(|e| format!("Falha ao copiar {} para {:?}: {}", HOOK_EXE_NAME, hook_dst, e))?;
 
     let settings_path = claude_dir.join("settings.json");
     let mut root_obj = if settings_path.is_file() {
@@ -159,7 +170,7 @@ pub fn install_integration(
         }
     }
 
-    let hook_cmd = format_command_path(&hook_dst);
+    let hook_cmd = format_hook_command(app_exe);
     root_obj.insert(
         "statusLine".to_string(),
         json!({
@@ -382,9 +393,9 @@ mod tests {
         let tmp = tempdir().unwrap();
         let claude_dir = tmp.path().join(".claude");
         let data_dir = tmp.path().join("TokenBar");
-        let fake_hook = tmp.path().join("tokenbar-hook.exe");
+        let fake_app_exe = tmp.path().join("tokenbar.exe");
         fs::create_dir_all(&claude_dir).unwrap();
-        fs::write(&fake_hook, b"MZ-fake").unwrap();
+        fs::write(&fake_app_exe, b"MZ-fake").unwrap();
 
         let original_cmd = r#"input=$(cat); echo "$input" | jq -r '.model.display_name'"#;
         let original_settings = json!({
@@ -405,10 +416,11 @@ mod tests {
         )
         .unwrap();
 
-        let status = install_integration(&claude_dir, &data_dir, &fake_hook).unwrap();
+        let status = install_integration(&claude_dir, &data_dir, &fake_app_exe).unwrap();
         assert!(status.installed);
         assert!(status.chained_previous);
         assert!(status.last_backup_path.is_some());
+        assert!(status.hook_path.contains("--claude-hook"));
 
         // Chained command preserved
         let chained = fs::read_to_string(data_dir.join(CHAINED_COMMAND_FILENAME)).unwrap();
@@ -424,7 +436,20 @@ mod tests {
         assert!(updated["statusLine"]["command"]
             .as_str()
             .unwrap()
-            .contains("tokenbar-hook.exe"));
+            .contains("--claude-hook"));
+
+        // Existing valid exe should NOT trigger repair
+        let new_exe = tmp.path().join("installed").join("tokenbar.exe");
+        fs::create_dir_all(new_exe.parent().unwrap()).unwrap();
+        fs::write(&new_exe, b"MZ-new").unwrap();
+        assert!(repair_hook_path_if_missing(&claude_dir, &data_dir, &new_exe).is_none());
+
+        // Once old exe disappears, repair updates to new exe while keeping chained statusLine
+        fs::remove_file(&fake_app_exe).unwrap();
+        let repaired = repair_hook_path_if_missing(&claude_dir, &data_dir, &new_exe).unwrap();
+        assert!(repaired.installed);
+        assert!(repaired.chained_previous);
+        assert!(repaired.hook_path.contains("installed/tokenbar.exe"));
 
         // Restore original
         let after = uninstall_integration(&claude_dir, &data_dir).unwrap();

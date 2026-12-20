@@ -6,7 +6,7 @@ App desktop leve para **Windows 11** que fica ancorado na barra de tarefas mostr
 
 Zero extração de tokens OAuth ou cookies — 100% caminhos oficiais e locais:
 
-- **Claude Code (`CLD`)** — Hook oficial `statusLine` via helper `tokenbar-hook.exe` (zero dependências). Botão de 1 clique no painel faz backup automático de `~/.claude/settings.json`, preserva todos os hooks existentes (como Orca) e encadeia qualquer `statusLine` anterior. Sinaliza leituras com mais de 30 min e reseta automaticamente para 100% quando `resets_at` vence.
+- **Claude Code (`CLD`)** — Hook oficial `statusLine` em **binário único** (`tokenbar.exe --claude-hook`, interceptado antes do Tauri/WebView2). Botão de 1 clique no painel faz backup automático de `~/.claude/settings.json`, preserva todos os hooks existentes (como Orca) e encadeia qualquer `statusLine` anterior. Sinaliza leituras com mais de 30 min e reseta automaticamente para 100% quando `resets_at` vence.
 - **ChatGPT / Codex (`CDX`)** — Watcher em tempo real no `rollout-*.jsonl` mais recente em `~/.codex/sessions/` (lendo apenas o trecho final do arquivo e filtrando janelas não-nulas) + `codex.exe app-server` (JSON-RPC `account/rateLimits/read`) ao abrir, a cada 10 min e sob demanda. Descoberta automática do pacote MSIX `OpenAI.Codex_*` ou `codex.exe` no `PATH`.
 - **Antigravity (`AGY`)** — `agy usage --json` a cada 5 min e sob demanda, exibindo grupos `Gemini` e `Claude / GPT` (`5h` e `7d`).
 
@@ -23,9 +23,7 @@ Zero extração de tokens OAuth ou cookies — 100% caminhos oficiais e locais:
 
 ```text
 tokenbar/
-├── Cargo.toml                  # Workspace Cargo (app + helper)
-├── crates/
-│   └── tokenbar-hook/          # Binário auxiliar zero-deps para statusLine do Claude Code
+├── Cargo.toml                  # Workspace Cargo
 ├── src/
 │   ├── shared/                 # Tipos TS, formatadores e tokens CSS Fluent Dark
 │   ├── widget/                 # Overlay compacto (CLD / CDX / AGY)
@@ -35,10 +33,11 @@ tokenbar/
 │   │   ├── alerts.rs           # Deduplicação e alertas Toast <= 15%
 │   │   ├── commands.rs         # Orquestração, estado e comandos IPC
 │   │   ├── config.rs           # Persistência em %LOCALAPPDATA%\TokenBar
+│   │   ├── hook_cli.rs         # Modo CLI `--claude-hook` (zero Tauri/WebView2)
 │   │   ├── models.rs           # Modelos compartilhados
 │   │   ├── providers/          # Coletores Claude, Codex e Antigravity
 │   │   ├── tray.rs             # Menu de contexto e sync do tray
-│   │   └── win32/              # Overlay Win32, Auto-Hide, fullscreen, multi-monitor e ícone RGBA
+│   │   └── win32/              # Overlay Win32, Auto-Hide 60fps, fullscreen, multi-monitor e ícone RGBA
 │   └── icons/                  # Ícones gerados via scripts/generate-icons.ts
 └── scripts/
     └── generate-icons.ts       # Gerador PNG/ICO puro em Bun/TS
@@ -61,7 +60,7 @@ bun run build
 # Testes unitários Rust (todo o workspace)
 cargo test --workspace
 
-# Compilar app + tokenbar-hook.exe em modo debug
+# Compilar tokenbar.exe em modo debug
 cargo build --workspace
 
 # Rodar em desenvolvimento
@@ -71,4 +70,4 @@ bun run tauri dev
 bun run tauri build
 ```
 
-> **Distribuição:** Ao empacotar para terceiros, inclua `tokenbar-hook.exe` junto ao executável `tokenbar.exe` (ou em `resources/tokenbar-hook.exe`) para que o botão de 1 clique do Claude Code funcione automaticamente.
+> **Distribuição:** O app gera um único executável (`tokenbar.exe`) que atende tanto a UI quanto o modo `--claude-hook`. Se o executável mudar de lugar, basta abrir o TokenBar para atualizar automaticamente o caminho no `settings.json` (caso já esteja configurado).

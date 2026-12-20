@@ -1,10 +1,13 @@
 mod alerts;
 mod commands;
 mod config;
+mod hook_cli;
 mod models;
 mod providers;
 mod tray;
 mod win32;
+
+pub use hook_cli::run_claude_hook_cli;
 
 use commands::{
     current_settings, emit_and_sync, get_snapshot, hide_panel, init_defaults_and_data_dir,
@@ -160,6 +163,20 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             init_defaults_and_data_dir(&handle);
+
+            // Auto-repair Claude hook path only if an existing TokenBar entry points to a missing exe
+            if let Ok(app_exe) = std::env::current_exe() {
+                let st = handle.state::<AppState>();
+                if let Some(repaired) = providers::claude::repair_hook_path_if_missing(
+                    &st.claude_dir,
+                    &st.data_dir,
+                    &app_exe,
+                ) {
+                    if let Ok(mut g) = st.claude_integration.write() {
+                        *g = repaired;
+                    }
+                }
+            }
 
             // First-run autostart default (enabled by default in HKCU\...\Run)
             {

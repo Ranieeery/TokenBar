@@ -27,28 +27,83 @@ pub fn widget_width_for_count(enabled_count: usize) -> i32 {
 mod platform {
     use super::*;
     use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use windows::core::w;
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Foundation::{BOOL, HMODULE, HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
     };
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFOEXW,
         MONITOR_DEFAULTTONEAREST,
     };
     use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows::Win32::UI::Shell::{
         SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow,
-        GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-        WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
+        GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
+        IsWindowVisible, MsgWaitForMultipleObjects, PeekMessageW, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, GWL_EXSTYLE, GWL_STYLE,
+        HWND_TOPMOST, MSG, OBJID_WINDOW, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
     const MONITORINFOF_PRIMARY: u32 = 1;
+    const FADE_OUT_MS: u64 = 95;
+    const BURST_IDLE_MS: u32 = 140;
+    const BURST_ACTIVE_MS: u32 = 16;
+
+    static MOTION_DIRTY: AtomicBool = AtomicBool::new(false);
+    static BURST_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+    static THREAD_START_EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+    fn monotonic_ms() -> u64 {
+        THREAD_START_EPOCH
+            .get_or_init(Instant::now)
+            .elapsed()
+            .as_millis() as u64
+    }
+
+    fn bump_burst(duration_ms: u64) {
+        let target = monotonic_ms().saturating_add(duration_ms);
+        let mut current = BURST_UNTIL_MS.load(Ordering::Relaxed);
+        while target > current {
+            match BURST_UNTIL_MS.compare_exchange_weak(
+                current,
+                target,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    unsafe extern "system" fn win_event_proc(
+        _hook: HWINEVENTHOOK,
+        event: u32,
+        hwnd: HWND,
+        id_object: i32,
+        _id_child: i32,
+        _id_event_thread: u32,
+        _dwms_event_time: u32,
+    ) {
+        if event != EVENT_OBJECT_LOCATIONCHANGE || id_object != OBJID_WINDOW.0 || hwnd.0.is_null() {
+            return;
+        }
+        let cls = window_class_name(hwnd);
+        if cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" {
+            MOTION_DIRTY.store(true, Ordering::Release);
+            bump_burst(500);
+        }
+    }
 
     pub fn raw_hwnd_to_win(window: &tauri::WebviewWindow) -> Option<HWND> {
         let hwnd = window.hwnd().ok()?;
@@ -223,12 +278,28 @@ mod platform {
         }
     }
 
+    fn get_taskbar_visual_rect(hwnd: HWND) -> Option<RECT> {
+        let mut rect = RECT::default();
+        let res = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut rect as *mut _ as *mut c_void,
+                std::mem::size_of::<RECT>() as u32,
+            )
+        };
+        if res.is_ok() && rect.right > rect.left && rect.bottom > rect.top {
+            return Some(rect);
+        }
+        get_rect(hwnd)
+    }
+
     fn get_tray_notify_rect(taskbar: HWND) -> Option<RECT> {
         let notify = unsafe { FindWindowExW(taskbar, HWND::default(), w!("TrayNotifyWnd"), None).ok()? };
         if notify.0.is_null() {
             return None;
         }
-        get_rect(notify)
+        get_taskbar_visual_rect(notify)
     }
 
     fn is_monitor_fullscreen(mon: &RawMonitor, own_pid: u32) -> bool {
@@ -303,19 +374,82 @@ mod platform {
                     y,
                     w,
                     h,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSENDCHANGING,
                 );
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             } else if reassert_topmost {
-                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+                );
             }
         }
+    }
+
+    fn emit_widget_visible(app: &AppHandle, label: &str, visible: bool) {
+        let _ = app.emit_to(label, "tokenbar://widget-visible", visible);
     }
 
     fn hide_widget(hwnd: HWND) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
+    }
+
+    fn install_taskbar_hook() -> (Option<HWINEVENTHOOK>, HWND, u32) {
+        unsafe {
+            let tray = FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default();
+            if tray.0.is_null() {
+                return (None, HWND::default(), 0);
+            }
+            let mut tray_pid = 0u32;
+            GetWindowThreadProcessId(tray, Some(&mut tray_pid));
+            if tray_pid == 0 {
+                return (None, tray, 0);
+            }
+            let hook = SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                HMODULE::default(),
+                Some(win_event_proc),
+                tray_pid,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
+            if hook.is_invalid() {
+                (None, tray, tray_pid)
+            } else {
+                (Some(hook), tray, tray_pid)
+            }
+        }
+    }
+
+    fn pump_thread_messages() {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    fn cursor_near_bottom_edge(monitors: &[RawMonitor]) -> bool {
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            return false;
+        }
+        monitors.iter().any(|m| {
+            let left = m.info.left;
+            let right = left + m.info.width;
+            let bottom = m.info.top + m.info.height;
+            pt.x >= left && pt.x <= right && pt.y >= bottom - 8 && pt.y <= bottom + 2
+        })
     }
 
     fn ensure_secondary_window(app: &AppHandle) {
@@ -351,6 +485,8 @@ mod platform {
     #[derive(Default)]
     struct WindowTracking {
         visible: bool,
+        fading_out: bool,
+        hide_deadline: Option<Instant>,
         rect: (i32, i32, i32, i32),
         last_topmost: Option<Instant>,
     }
@@ -374,8 +510,48 @@ mod platform {
                 configure_panel_hwnd(&p);
             }
 
+            let (mut hook_handle, mut hooked_tray, mut hooked_pid) = install_taskbar_hook();
+            let mut last_hook_check = Instant::now();
+
             loop {
-                std::thread::sleep(Duration::from_millis(75));
+                let now_ms = monotonic_ms();
+                let burst_active = now_ms < BURST_UNTIL_MS.load(Ordering::Relaxed);
+                let pending_fade =
+                    primary_track.hide_deadline.is_some() || secondary_track.hide_deadline.is_some();
+                let wait_ms = if burst_active || pending_fade {
+                    BURST_ACTIVE_MS
+                } else {
+                    BURST_IDLE_MS
+                };
+
+                unsafe {
+                    let _ = MsgWaitForMultipleObjects(None, false, wait_ms, QS_ALLINPUT);
+                }
+                pump_thread_messages();
+                let _motion_fired = MOTION_DIRTY.swap(false, Ordering::AcqRel);
+
+                // Re-hook if explorer.exe restarted or initial hook wasn't available
+                if last_hook_check.elapsed() >= Duration::from_secs(2) {
+                    last_hook_check = Instant::now();
+                    let tray_alive = !hooked_tray.0.is_null()
+                        && unsafe { IsWindow(hooked_tray) }.as_bool()
+                        && {
+                            let mut cur_pid = 0u32;
+                            unsafe { GetWindowThreadProcessId(hooked_tray, Some(&mut cur_pid)) };
+                            cur_pid == hooked_pid && cur_pid != 0
+                        };
+                    if !tray_alive || hook_handle.is_none() {
+                        if let Some(h) = hook_handle.take() {
+                            unsafe {
+                                let _ = UnhookWinEvent(h);
+                            }
+                        }
+                        let next = install_taskbar_hook();
+                        hook_handle = next.0;
+                        hooked_tray = next.1;
+                        hooked_pid = next.2;
+                    }
+                }
 
                 let settings = match settings_provider.read() {
                     Ok(s) => s.clone(),
@@ -386,6 +562,11 @@ mod platform {
                 if monitors.is_empty() {
                     continue;
                 }
+
+                if !settings.always_visible && cursor_near_bottom_edge(&monitors) {
+                    bump_burst(400);
+                }
+
                 let secondaries = find_secondary_taskbars();
 
                 let panel_open = app
@@ -422,57 +603,110 @@ mod platform {
                     };
 
                     if !want_show {
-                        if track.visible {
+                        if track.visible || track.fading_out {
                             hide_widget(hwnd);
                             track.visible = false;
+                            track.fading_out = false;
+                            track.hide_deadline = None;
                         }
                         return;
                     }
                     let Some(mon) = mon_opt else {
-                        if track.visible {
+                        if track.visible || track.fading_out {
                             hide_widget(hwnd);
                             track.visible = false;
+                            track.fading_out = false;
+                            track.hide_deadline = None;
                         }
                         return;
                     };
 
+                    // Fullscreen hide is immediate (no fade delay)
                     if is_monitor_fullscreen(mon, own_pid) {
-                        if track.visible {
+                        if track.visible || track.fading_out {
                             hide_widget(hwnd);
                             track.visible = false;
+                            track.fading_out = false;
+                            track.hide_deadline = None;
                         }
                         return;
                     }
 
                     let mon_bottom = mon.info.top + mon.info.height;
                     let tb_hwnd = find_taskbar_for_monitor(mon.hmon, mon.info.is_primary, &secondaries);
-                    let tb_rect = tb_hwnd.and_then(get_rect);
+                    let tb_rect = tb_hwnd.and_then(get_taskbar_visual_rect);
 
-                    let taskbar_visible = tb_rect
-                        .map(|r| (mon_bottom - r.top) >= 12)
-                        .unwrap_or(false);
+                    let visible_px = tb_rect.map(|r| mon_bottom - r.top).unwrap_or(0);
+                    let taskbar_visible = visible_px >= 14;
 
                     let (should_show, y, is_floating) = if settings.always_visible {
                         if let (true, Some(r)) = (taskbar_visible, tb_rect) {
-                            let tb_h = (mon_bottom - r.top).clamp(WIDGET_HEIGHT, 96);
-                            (true, r.top + (tb_h - widget_h) / 2, false)
+                            let tb_full_h = (r.bottom - r.top).clamp(WIDGET_HEIGHT, 96);
+                            (true, r.top + (tb_full_h - widget_h) / 2, false)
                         } else {
                             (true, mon_bottom - widget_h - 6, true)
                         }
                     } else if taskbar_visible || panel_open {
-                        let top = tb_rect.map(|r| r.top).unwrap_or(mon_bottom - 48);
-                        let tb_h = (mon_bottom - top).clamp(WIDGET_HEIGHT, 96);
-                        (true, top + (tb_h - widget_h) / 2, false)
+                        let (top, tb_full_h) = if let Some(r) = tb_rect {
+                            let fh = (r.bottom - r.top).clamp(WIDGET_HEIGHT, 96);
+                            (r.top, fh)
+                        } else {
+                            (mon_bottom - 48, 48)
+                        };
+                        (true, top + (tb_full_h - widget_h) / 2, false)
                     } else {
-                        (false, 0, false)
+                        let fade_y = tb_rect
+                            .map(|r| {
+                                let fh = (r.bottom - r.top).clamp(WIDGET_HEIGHT, 96);
+                                r.top + (fh - widget_h) / 2
+                            })
+                            .unwrap_or(mon_bottom - widget_h);
+                        (false, fade_y, false)
                     };
 
                     if !should_show {
                         if track.visible {
-                            hide_widget(hwnd);
-                            track.visible = false;
+                            if !track.fading_out {
+                                track.fading_out = true;
+                                track.hide_deadline =
+                                    Some(Instant::now() + Duration::from_millis(FADE_OUT_MS));
+                                emit_widget_visible(&app, label, false);
+                                bump_burst(250);
+                            }
+
+                            if let Some(deadline) = track.hide_deadline {
+                                if Instant::now() >= deadline {
+                                    hide_widget(hwnd);
+                                    track.visible = false;
+                                    track.fading_out = false;
+                                    track.hide_deadline = None;
+                                    return;
+                                }
+                                // Keep tracking downward glide during fade window
+                                let base_x = track.rect.0;
+                                let glide_rect = (base_x, y, widget_w, widget_h);
+                                if track.rect != glide_rect {
+                                    apply_widget_rect(
+                                        hwnd,
+                                        base_x,
+                                        y,
+                                        widget_w,
+                                        widget_h,
+                                        true,
+                                        true,
+                                    );
+                                    track.rect = glide_rect;
+                                }
+                            }
                         }
                         return;
+                    }
+
+                    // Cancels pending fade-out if taskbar comes right back up
+                    if track.fading_out {
+                        track.fading_out = false;
+                        track.hide_deadline = None;
+                        emit_widget_visible(&app, label, true);
                     }
 
                     if is_floating {
@@ -504,7 +738,12 @@ mod platform {
                         .map(|t| t.elapsed() >= Duration::from_millis(300))
                         .unwrap_or(true);
 
+                    if rect_changed {
+                        bump_burst(300);
+                    }
+
                     if !track.visible || rect_changed || topmost_due {
+                        let was_hidden = !track.visible;
                         apply_widget_rect(
                             hwnd,
                             x,
@@ -517,6 +756,9 @@ mod platform {
                         track.visible = true;
                         track.rect = new_rect;
                         track.last_topmost = Some(Instant::now());
+                        if was_hidden {
+                            emit_widget_visible(&app, label, true);
+                        }
                     }
                 };
 
