@@ -12,6 +12,7 @@ import {
 } from "../shared/format";
 import type {
   AppSnapshot,
+  BarWindowMode,
   MonitorMode,
   ProviderSnapshot,
   SettingsPatch,
@@ -168,6 +169,18 @@ function renderSettingsView(snap: AppSnapshot): string {
 
       <div class="setting-row">
         <div class="setting-label">
+          <strong>Janela na barra</strong>
+          <small>Se 7d zerar, mostra 0% até o reset</small>
+        </div>
+        <div class="seg-control">
+          <button class="seg-opt${s.bar_window_mode === "auto" ? " active" : ""}" data-bar-mode="auto">Auto</button>
+          <button class="seg-opt${s.bar_window_mode === "five_hour" ? " active" : ""}" data-bar-mode="five_hour">5h</button>
+          <button class="seg-opt${s.bar_window_mode === "seven_day" ? " active" : ""}" data-bar-mode="seven_day">7d</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
           <strong>Offset horizontal</strong>
           <small>Ajuste fino de posição</small>
         </div>
@@ -222,6 +235,17 @@ function renderSettingsView(snap: AppSnapshot): string {
         </div>
         <label class="switch">
           <input type="checkbox" id="notifications-toggle" ${s.notifications_enabled ? "checked" : ""} />
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Avisar quando o limite voltar</strong>
+          <small>Toast ao resetar 5h ou 7d após esgotar</small>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="notify-reset-toggle" ${s.notify_on_reset ? "checked" : ""} />
           <span class="switch-track"></span>
         </label>
       </div>
@@ -351,6 +375,13 @@ function bindEvents(): void {
     });
   });
 
+  root.querySelectorAll<HTMLButtonElement>("[data-bar-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.barMode as BarWindowMode;
+      void applySettings({ bar_window_mode: mode });
+    });
+  });
+
   const offsetRange = root.querySelector<HTMLInputElement>("#offset-range");
   const offsetVal = root.querySelector<HTMLSpanElement>("#offset-val");
   offsetRange?.addEventListener("input", () => {
@@ -378,6 +409,11 @@ function bindEvents(): void {
   const notificationsToggle = root.querySelector<HTMLInputElement>("#notifications-toggle");
   notificationsToggle?.addEventListener("change", () => {
     void applySettings({ notifications_enabled: notificationsToggle.checked });
+  });
+
+  const notifyResetToggle = root.querySelector<HTMLInputElement>("#notify-reset-toggle");
+  notifyResetToggle?.addEventListener("change", () => {
+    void applySettings({ notify_on_reset: notifyResetToggle.checked });
   });
 }
 

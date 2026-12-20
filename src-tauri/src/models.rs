@@ -118,6 +118,15 @@ pub enum MonitorMode {
     All,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BarWindowMode {
+    #[default]
+    Auto,
+    FiveHour,
+    SevenDay,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderToggles {
     pub claude: bool,
@@ -149,12 +158,14 @@ impl ProviderToggles {
 pub struct AppSettings {
     pub providers: ProviderToggles,
     pub taskbar_position: TaskbarPosition,
+    pub bar_window_mode: BarWindowMode,
     pub offset_x: i32,
     pub always_visible: bool,
     pub monitor_mode: MonitorMode,
     pub autostart_enabled: bool,
     pub autostart_initialized: bool,
     pub notifications_enabled: bool,
+    pub notify_on_reset: bool,
     pub notification_threshold: f64,
 }
 
@@ -163,12 +174,14 @@ impl Default for AppSettings {
         Self {
             providers: ProviderToggles::default(),
             taskbar_position: TaskbarPosition::Left,
+            bar_window_mode: BarWindowMode::Auto,
             offset_x: 0,
             always_visible: false,
             monitor_mode: MonitorMode::Primary,
             autostart_enabled: true,
             autostart_initialized: false,
             notifications_enabled: true,
+            notify_on_reset: true,
             notification_threshold: 15.0,
         }
     }
@@ -178,11 +191,13 @@ impl Default for AppSettings {
 pub struct SettingsPatch {
     pub providers: Option<ProviderToggles>,
     pub taskbar_position: Option<TaskbarPosition>,
+    pub bar_window_mode: Option<BarWindowMode>,
     pub offset_x: Option<i32>,
     pub always_visible: Option<bool>,
     pub monitor_mode: Option<MonitorMode>,
     pub autostart_enabled: Option<bool>,
     pub notifications_enabled: Option<bool>,
+    pub notify_on_reset: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,8 +1,8 @@
-use crate::models::{AppSnapshot, ProviderId, SettingsPatch};
+use crate::models::{AppSnapshot, BarWindowMode, ProviderId, SettingsPatch};
 use crate::win32::tray_icon::{render_tray_icon, TRAY_ICON_SIZE};
 use crate::win32::PanelSource;
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry};
 
@@ -10,6 +10,10 @@ pub struct TrayHandles {
     pub always_visible: CheckMenuItem<Wry>,
     pub autostart: CheckMenuItem<Wry>,
     pub notifications: CheckMenuItem<Wry>,
+    pub notify_on_reset: CheckMenuItem<Wry>,
+    pub bar_mode_auto: CheckMenuItem<Wry>,
+    pub bar_mode_5h: CheckMenuItem<Wry>,
+    pub bar_mode_7d: CheckMenuItem<Wry>,
     pub toggle_claude: CheckMenuItem<Wry>,
     pub toggle_codex: CheckMenuItem<Wry>,
     pub toggle_antigravity: CheckMenuItem<Wry>,
@@ -74,6 +78,44 @@ pub fn build_tray(
         initial.settings.notifications_enabled,
         None::<&str>,
     )?;
+    let notify_on_reset = CheckMenuItem::with_id(
+        app,
+        "notify_on_reset",
+        "Avisar quando limite voltar",
+        true,
+        initial.settings.notify_on_reset,
+        None::<&str>,
+    )?;
+    let bar_mode_auto = CheckMenuItem::with_id(
+        app,
+        "bar_mode_auto",
+        "Auto (mais crítico)",
+        true,
+        initial.settings.bar_window_mode == BarWindowMode::Auto,
+        None::<&str>,
+    )?;
+    let bar_mode_5h = CheckMenuItem::with_id(
+        app,
+        "bar_mode_5h",
+        "5 horas (5h)",
+        true,
+        initial.settings.bar_window_mode == BarWindowMode::FiveHour,
+        None::<&str>,
+    )?;
+    let bar_mode_7d = CheckMenuItem::with_id(
+        app,
+        "bar_mode_7d",
+        "7 dias (7d)",
+        true,
+        initial.settings.bar_window_mode == BarWindowMode::SevenDay,
+        None::<&str>,
+    )?;
+    let bar_mode_submenu = Submenu::with_items(
+        app,
+        "Janela na barra",
+        true,
+        &[&bar_mode_auto, &bar_mode_5h, &bar_mode_7d],
+    )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
 
     let toggle_claude = CheckMenuItem::with_id(
@@ -109,9 +151,11 @@ pub fn build_tray(
             &open_item,
             &refresh_item,
             &sep1,
+            &bar_mode_submenu,
             &always_visible,
             &autostart,
             &notifications,
+            &notify_on_reset,
             &sep2,
             &toggle_claude,
             &toggle_codex,
@@ -174,6 +218,43 @@ pub fn build_tray(
                         },
                     );
                 }
+                "notify_on_reset" => {
+                    let current = crate::commands::current_settings(&app_handle);
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            notify_on_reset: Some(!current.notify_on_reset),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "bar_mode_auto" => {
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            bar_window_mode: Some(BarWindowMode::Auto),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "bar_mode_5h" => {
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            bar_window_mode: Some(BarWindowMode::FiveHour),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "bar_mode_7d" => {
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            bar_window_mode: Some(BarWindowMode::SevenDay),
+                            ..Default::default()
+                        },
+                    );
+                }
                 "toggle_claude" => {
                     let mut providers = crate::commands::current_settings(&app_handle).providers;
                     providers.claude = !providers.claude;
@@ -230,6 +311,10 @@ pub fn build_tray(
         always_visible,
         autostart,
         notifications,
+        notify_on_reset,
+        bar_mode_auto,
+        bar_mode_5h,
+        bar_mode_7d,
         toggle_claude,
         toggle_codex,
         toggle_antigravity,
@@ -246,6 +331,18 @@ pub fn sync_tray(app: &AppHandle, handles: &TrayHandles, snapshot: &AppSnapshot)
     let _ = handles
         .notifications
         .set_checked(snapshot.settings.notifications_enabled);
+    let _ = handles
+        .notify_on_reset
+        .set_checked(snapshot.settings.notify_on_reset);
+    let _ = handles
+        .bar_mode_auto
+        .set_checked(snapshot.settings.bar_window_mode == BarWindowMode::Auto);
+    let _ = handles
+        .bar_mode_5h
+        .set_checked(snapshot.settings.bar_window_mode == BarWindowMode::FiveHour);
+    let _ = handles
+        .bar_mode_7d
+        .set_checked(snapshot.settings.bar_window_mode == BarWindowMode::SevenDay);
     let _ = handles
         .toggle_claude
         .set_checked(snapshot.settings.providers.claude);

@@ -1,8 +1,22 @@
 use crate::models::AppSettings;
-use std::collections::HashSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArmedResetWindow {
+    pub resets_at_unix: Option<i64>,
+    pub last_remaining: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PersistedAlertState {
+    pub notified_low_keys: HashSet<String>,
+    pub armed_reset_windows: HashMap<String, ArmedResetWindow>,
+}
 
 pub fn resolve_data_dir() -> PathBuf {
     if let Ok(override_dir) = env::var("TOKENBAR_DATA_DIR") {
@@ -76,17 +90,29 @@ pub fn save_settings(data_dir: &Path, settings: &AppSettings) -> Result<(), Stri
     atomic_write_bytes(&path, &json)
 }
 
-pub fn load_notified_alerts(data_dir: &Path) -> HashSet<String> {
-    let path = data_dir.join("notified_alerts.json");
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return HashSet::new();
-    };
-    serde_json::from_str::<HashSet<String>>(&raw).unwrap_or_default()
+pub fn load_alert_state(data_dir: &Path) -> PersistedAlertState {
+    let state_path = data_dir.join("alert_state.json");
+    if let Ok(raw) = fs::read_to_string(&state_path) {
+        if let Ok(parsed) = serde_json::from_str::<PersistedAlertState>(&raw) {
+            return parsed;
+        }
+    }
+    // Backwards-compatible fallback from v1 notified_alerts.json
+    let legacy_path = data_dir.join("notified_alerts.json");
+    if let Ok(raw) = fs::read_to_string(&legacy_path) {
+        if let Ok(keys) = serde_json::from_str::<HashSet<String>>(&raw) {
+            return PersistedAlertState {
+                notified_low_keys: keys,
+                armed_reset_windows: HashMap::new(),
+            };
+        }
+    }
+    PersistedAlertState::default()
 }
 
-pub fn save_notified_alerts(data_dir: &Path, keys: &HashSet<String>) -> Result<(), String> {
-    let path = data_dir.join("notified_alerts.json");
-    let json = serde_json::to_vec_pretty(keys)
-        .map_err(|e| format!("Falha ao serializar alertas: {}", e))?;
+pub fn save_alert_state(data_dir: &Path, state: &PersistedAlertState) -> Result<(), String> {
+    let path = data_dir.join("alert_state.json");
+    let json = serde_json::to_vec_pretty(state)
+        .map_err(|e| format!("Falha ao serializar estado de alertas: {}", e))?;
     atomic_write_bytes(&path, &json)
 }

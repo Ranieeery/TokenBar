@@ -72,9 +72,9 @@ impl AppState {
         cdx.enabled = settings.providers.codex;
         agy.enabled = settings.providers.antigravity;
 
-        refresh_snapshot_timers(&mut cld, now, true);
-        refresh_snapshot_timers(&mut cdx, now, false);
-        refresh_snapshot_timers(&mut agy, now, false);
+        refresh_snapshot_timers(&mut cld, now, true, settings.bar_window_mode);
+        refresh_snapshot_timers(&mut cdx, now, false, settings.bar_window_mode);
+        refresh_snapshot_timers(&mut agy, now, false, settings.bar_window_mode);
 
         AppSnapshot {
             providers: vec![cld, cdx, agy],
@@ -333,6 +333,9 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         if let Some(pos) = patch.taskbar_position {
             guard.taskbar_position = pos;
         }
+        if let Some(bm) = patch.bar_window_mode {
+            guard.bar_window_mode = bm;
+        }
         if let Some(off) = patch.offset_x {
             guard.offset_x = off.clamp(-800, 800);
         }
@@ -351,6 +354,9 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         }
         if let Some(ne) = patch.notifications_enabled {
             guard.notifications_enabled = ne;
+        }
+        if let Some(nr) = patch.notify_on_reset {
+            guard.notify_on_reset = nr;
         }
 
         let clone = guard.clone();

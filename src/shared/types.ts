@@ -2,6 +2,7 @@ export type ProviderId = "claude" | "codex" | "antigravity";
 export type ProviderStatus = "ok" | "awaiting_data" | "not_configured" | "error";
 export type TaskbarPosition = "left" | "right";
 export type MonitorMode = "primary" | "secondary" | "all";
+export type BarWindowMode = "auto" | "five_hour" | "seven_day";
 
 export interface UsageWindow {
   id: string;
@@ -53,23 +54,27 @@ export interface ProviderToggles {
 export interface AppSettings {
   providers: ProviderToggles;
   taskbar_position: TaskbarPosition;
+  bar_window_mode: BarWindowMode;
   offset_x: number;
   always_visible: boolean;
   monitor_mode: MonitorMode;
   autostart_enabled: boolean;
   autostart_initialized: boolean;
   notifications_enabled: boolean;
+  notify_on_reset: boolean;
   notification_threshold: number;
 }
 
 export interface SettingsPatch {
   providers?: ProviderToggles;
   taskbar_position?: TaskbarPosition;
+  bar_window_mode?: BarWindowMode;
   offset_x?: number;
   always_visible?: boolean;
   monitor_mode?: MonitorMode;
   autostart_enabled?: boolean;
   notifications_enabled?: boolean;
+  notify_on_reset?: boolean;
 }
 
 export interface MonitorInfo {

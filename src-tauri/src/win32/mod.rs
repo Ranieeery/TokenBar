@@ -28,8 +28,8 @@ mod platform {
     use super::*;
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use windows::core::w;
-    use windows::Win32::Foundation::{BOOL, HMODULE, HWND, LPARAM, POINT, RECT};
+    use windows::core::{w, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, BOOL, HMODULE, HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{
         DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
@@ -38,18 +38,22 @@ mod platform {
         EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFOEXW,
         MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows::Win32::UI::Shell::{
         SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
-        GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
-        IsWindowVisible, MsgWaitForMultipleObjects, PeekMessageW, SetWindowLongPtrW, SetWindowPos,
-        ShowWindow, TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, GWL_EXSTYLE, GWL_STYLE,
-        HWND_TOPMOST, MSG, OBJID_WINDOW, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+        GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
+        GetWindowThreadProcessId, IsWindow, IsWindowVisible, MsgWaitForMultipleObjects,
+        PeekMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+        EVENT_OBJECT_LOCATIONCHANGE, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST, MSG,
+        OBJID_WINDOW, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING,
+        SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
         WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
@@ -302,7 +306,55 @@ mod platform {
         get_taskbar_visual_rect(notify)
     }
 
+    fn process_exe_name(pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = vec![0u16; 512];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            if !ok || len == 0 {
+                return None;
+            }
+            let full = String::from_utf16_lossy(&buf[..len as usize]);
+            full.rsplit(['\\', '/'])
+                .next()
+                .map(|s| s.to_ascii_lowercase())
+        }
+    }
+
+    fn is_capture_overlay_active(own_pid: u32) -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() || !IsWindowVisible(fg).as_bool() {
+                return false;
+            }
+            let mut fg_pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            if fg_pid == own_pid || fg_pid == 0 {
+                return false;
+            }
+            matches!(
+                process_exe_name(fg_pid).as_deref(),
+                Some("screenclippinghost.exe")
+            )
+        }
+    }
+
     fn is_monitor_fullscreen(mon: &RawMonitor, own_pid: u32) -> bool {
+        if is_capture_overlay_active(own_pid) {
+            return true;
+        }
+
         unsafe {
             if let Ok(state) = SHQueryUserNotificationState() {
                 if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
@@ -324,11 +376,6 @@ mod platform {
             let mut fg_pid = 0u32;
             GetWindowThreadProcessId(fg, Some(&mut fg_pid));
             if fg_pid == own_pid {
-                return false;
-            }
-
-            let fg_mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-            if fg_mon.0 as isize != mon.hmon {
                 return false;
             }
 
@@ -356,20 +403,50 @@ mod platform {
         }
     }
 
+    fn is_window_above(target: HWND, reference: HWND) -> bool {
+        let mut cur = reference;
+        for _ in 0..64 {
+            let Ok(prev) = (unsafe { GetWindow(cur, GW_HWNDPREV) }) else {
+                return false;
+            };
+            if prev.0.is_null() {
+                return false;
+            }
+            if prev == target {
+                return true;
+            }
+            cur = prev;
+        }
+        false
+    }
+
+    fn insert_after_for_taskbar(widget_hwnd: HWND, tb_hwnd: Option<HWND>) -> HWND {
+        if let Some(tb) = tb_hwnd {
+            if let Ok(prev) = unsafe { GetWindow(tb, GW_HWNDPREV) } {
+                if !prev.0.is_null() && prev != widget_hwnd {
+                    return prev;
+                }
+            }
+        }
+        HWND_TOPMOST
+    }
+
     fn apply_widget_rect(
         hwnd: HWND,
         x: i32,
         y: i32,
         w: i32,
         h: i32,
-        reassert_topmost: bool,
+        tb_hwnd: Option<HWND>,
+        need_zorder: bool,
         currently_visible: bool,
     ) {
         unsafe {
             if !currently_visible {
+                let after = insert_after_for_taskbar(hwnd, tb_hwnd);
                 let _ = SetWindowPos(
                     hwnd,
-                    HWND_TOPMOST,
+                    after,
                     x,
                     y,
                     w,
@@ -377,15 +454,26 @@ mod platform {
                     SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSENDCHANGING,
                 );
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            } else if reassert_topmost {
+            } else if need_zorder {
+                let after = insert_after_for_taskbar(hwnd, tb_hwnd);
                 let _ = SetWindowPos(
                     hwnd,
-                    HWND_TOPMOST,
+                    after,
                     x,
                     y,
                     w,
                     h,
                     SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+                );
+            } else {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
                 );
             }
         }
@@ -488,7 +576,6 @@ mod platform {
         fading_out: bool,
         hide_deadline: Option<Instant>,
         rect: (i32, i32, i32, i32),
-        last_topmost: Option<Instant>,
     }
 
     pub fn spawn_positioner_thread(
@@ -692,7 +779,8 @@ mod platform {
                                         y,
                                         widget_w,
                                         widget_h,
-                                        true,
+                                        tb_hwnd,
+                                        false,
                                         true,
                                     );
                                     track.rect = glide_rect;
@@ -733,29 +821,28 @@ mod platform {
 
                     let new_rect = (x, y, widget_w, widget_h);
                     let rect_changed = track.rect != new_rect;
-                    let topmost_due = track
-                        .last_topmost
-                        .map(|t| t.elapsed() >= Duration::from_millis(300))
-                        .unwrap_or(true);
+                    let behind_taskbar =
+                        track.visible && tb_hwnd.is_some_and(|tb| !is_window_above(hwnd, tb));
 
                     if rect_changed {
                         bump_burst(300);
                     }
 
-                    if !track.visible || rect_changed || topmost_due {
+                    if !track.visible || rect_changed || behind_taskbar {
                         let was_hidden = !track.visible;
+                        let need_zorder = !track.visible || behind_taskbar;
                         apply_widget_rect(
                             hwnd,
                             x,
                             y,
                             widget_w,
                             widget_h,
-                            rect_changed || topmost_due,
+                            tb_hwnd,
+                            need_zorder,
                             track.visible,
                         );
                         track.visible = true;
                         track.rect = new_rect;
-                        track.last_topmost = Some(Instant::now());
                         if was_hidden {
                             emit_widget_visible(&app, label, true);
                         }
