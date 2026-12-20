@@ -1,0 +1,109 @@
+import "../shared/tokens.css";
+import "./styles.css";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { escapeHtml, formatPercent, formatRelativeAge, getLevel } from "../shared/format";
+import type { AppSnapshot, ProviderSnapshot } from "../shared/types";
+
+const root = document.getElementById("widget-root")!;
+const currentWindow = getCurrentWindow();
+
+let snapshot: AppSnapshot | null = null;
+let floating = false;
+
+function buildTooltip(p: ProviderSnapshot, nowUnix: number): string {
+  const pct = formatPercent(p.critical_remaining);
+  const win = p.critical_window_label ? ` (${p.critical_window_label})` : "";
+  const age = p.updated_at_unix ? ` • ${formatRelativeAge(p.updated_at_unix, nowUnix)}` : "";
+  const stale = p.is_stale ? " • desatualizado" : "";
+  return `${p.display_name}: ${pct}${win}${age}${stale}`;
+}
+
+function render(): void {
+  if (!snapshot) {
+    root.innerHTML = `<div class="bar-strip${floating ? " floating" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar"><div class="chip empty-chip">TokenBar</div></div>`;
+    return;
+  }
+
+  const nowUnix = Math.floor(Date.now() / 1000);
+  const enabled = snapshot.providers.filter((p) => p.enabled);
+  const isFloat = floating || snapshot.is_floating;
+
+  if (enabled.length === 0) {
+    root.innerHTML = `
+      <div class="bar-strip${isFloat ? " floating" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar">
+        <div class="chip empty-chip">TokenBar</div>
+      </div>
+    `;
+    bindClick();
+    return;
+  }
+
+  const chipsHtml = enabled
+    .map((p) => {
+      const hasValue = p.critical_remaining !== null && p.status === "ok";
+      const pctNum = hasValue ? Math.max(0, Math.min(100, p.critical_remaining!)) : 0;
+      const level = hasValue ? getLevel(p.critical_remaining) : "muted";
+      const pctLabel = hasValue ? formatPercent(p.critical_remaining) : "--";
+      const fillWidth = hasValue ? Math.max(pctNum, pctNum > 0 ? 4 : 0) : 0;
+      const staleDot = p.is_stale && p.status === "ok" ? `<span class="stale-dot" title="Sem leitura há >30 min"></span>` : "";
+
+      return `
+        <div class="chip level-${level}" title="${escapeHtml(buildTooltip(p, nowUnix))}">
+          <div class="chip-top">
+            <span class="chip-tag-wrap">
+              <span class="chip-tag">${escapeHtml(p.tag)}</span>
+              ${staleDot}
+            </span>
+            <span class="chip-pct">${pctLabel}</span>
+          </div>
+          <div class="chip-track">
+            <div class="chip-fill" style="width:${fillWidth.toFixed(1)}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  root.innerHTML = `
+    <div class="bar-strip${isFloat ? " floating" : ""}" role="button" tabindex="0" aria-label="Abrir painel do TokenBar">
+      ${chipsHtml}
+    </div>
+  `;
+  bindClick();
+}
+
+function bindClick(): void {
+  const strip = root.querySelector(".bar-strip");
+  if (!strip) return;
+  strip.addEventListener("click", () => {
+    void invoke("toggle_panel", {
+      source: "widget",
+      windowLabel: currentWindow.label,
+    });
+  });
+}
+
+async function boot(): Promise<void> {
+  try {
+    snapshot = await invoke<AppSnapshot>("get_snapshot");
+    floating = snapshot.is_floating;
+  } catch (err) {
+    console.error("Failed to fetch snapshot:", err);
+  }
+  render();
+
+  await listen<AppSnapshot>("tokenbar://snapshot", (event) => {
+    snapshot = event.payload;
+    floating = event.payload.is_floating;
+    render();
+  });
+
+  await listen<boolean>("tokenbar://floating", (event) => {
+    floating = event.payload;
+    render();
+  });
+}
+
+void boot();

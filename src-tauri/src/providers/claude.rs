@@ -1,0 +1,440 @@
+use crate::config::atomic_write_bytes;
+use crate::models::{
+    ClaudeIntegrationStatus, ProviderId, ProviderSnapshot, ProviderStatus, UsageWindow,
+};
+use crate::providers::{
+    apply_auto_reset, compute_critical, parse_timestamp_unix, system_time_to_unix,
+    CLAUDE_STALE_SECONDS,
+};
+use chrono::Local;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const STATUSLINE_FILENAME: &str = "claude-statusline.json";
+pub const CHAINED_COMMAND_FILENAME: &str = "claude-chained-command.txt";
+pub const ORIGINAL_STATUSLINE_FILENAME: &str = "claude-original-statusline.json";
+pub const HOOK_EXE_NAME: &str = "tokenbar-hook.exe";
+
+pub fn hook_exe_dest(data_dir: &Path) -> PathBuf {
+    data_dir.join(HOOK_EXE_NAME)
+}
+
+pub fn statusline_output_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(STATUSLINE_FILENAME)
+}
+
+fn format_command_path(path: &Path) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    if normalized.contains(' ') {
+        format!("\"{}\"", normalized)
+    } else {
+        normalized
+    }
+}
+
+fn is_tokenbar_statusline(val: &Value) -> bool {
+    val.get("command")
+        .and_then(Value::as_str)
+        .is_some_and(|cmd| cmd.to_ascii_lowercase().contains("tokenbar-hook"))
+}
+
+fn find_latest_backup(claude_dir: &Path) -> Option<String> {
+    let entries = fs::read_dir(claude_dir).ok()?;
+    let mut backups: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|s| s.starts_with("settings.json.tokenbar-backup-"))
+        })
+        .collect();
+    backups.sort();
+    backups.pop().map(|p| p.to_string_lossy().to_string())
+}
+
+pub fn detect_integration(claude_dir: &Path, data_dir: &Path) -> ClaudeIntegrationStatus {
+    let settings_path = claude_dir.join("settings.json");
+    let settings_exists = settings_path.is_file();
+    let hook_path = hook_exe_dest(data_dir);
+    let chained_previous = data_dir
+        .join(CHAINED_COMMAND_FILENAME)
+        .is_file()
+        && fs::read_to_string(data_dir.join(CHAINED_COMMAND_FILENAME))
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+
+    let installed = if settings_exists {
+        fs::read_to_string(&settings_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|v| v.get("statusLine").cloned())
+            .is_some_and(|sl| is_tokenbar_statusline(&sl))
+    } else {
+        false
+    };
+
+    ClaudeIntegrationStatus {
+        installed,
+        hook_path: hook_path.to_string_lossy().to_string(),
+        settings_exists,
+        chained_previous,
+        last_backup_path: find_latest_backup(claude_dir),
+    }
+}
+
+pub fn find_bundled_hook_exe() -> Option<PathBuf> {
+    if let Ok(current_exe) = std::env::current_exe() {
+        if let Some(dir) = current_exe.parent() {
+            let sibling = dir.join(HOOK_EXE_NAME);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+            let resource = dir.join("resources").join(HOOK_EXE_NAME);
+            if resource.is_file() {
+                return Some(resource);
+            }
+        }
+    }
+    None
+}
+
+pub fn install_integration(
+    claude_dir: &Path,
+    data_dir: &Path,
+    hook_src: &Path,
+) -> Result<ClaudeIntegrationStatus, String> {
+    if !hook_src.is_file() {
+        return Err(format!(
+            "Binário auxiliar '{}' não encontrado em {:?}.",
+            HOOK_EXE_NAME, hook_src
+        ));
+    }
+
+    fs::create_dir_all(data_dir)
+        .map_err(|e| format!("Falha ao criar pasta de dados {:?}: {}", data_dir, e))?;
+    fs::create_dir_all(claude_dir)
+        .map_err(|e| format!("Falha ao criar pasta Claude {:?}: {}", claude_dir, e))?;
+
+    let hook_dst = hook_exe_dest(data_dir);
+    fs::copy(hook_src, &hook_dst)
+        .map_err(|e| format!("Falha ao copiar {} para {:?}: {}", HOOK_EXE_NAME, hook_dst, e))?;
+
+    let settings_path = claude_dir.join("settings.json");
+    let mut root_obj = if settings_path.is_file() {
+        let raw = fs::read_to_string(&settings_path)
+            .map_err(|e| format!("Falha ao ler {:?}: {}", settings_path, e))?;
+
+        let timestamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let backup_path = claude_dir.join(format!("settings.json.tokenbar-backup-{}.json", timestamp));
+        fs::write(&backup_path, raw.as_bytes())
+            .map_err(|e| format!("Falha ao criar backup {:?}: {}", backup_path, e))?;
+
+        let parsed: Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("settings.json inválido (abortando sem alterar): {}", e))?;
+        match parsed {
+            Value::Object(map) => map,
+            _ => return Err("settings.json não é um objeto JSON.".to_string()),
+        }
+    } else {
+        serde_json::Map::new()
+    };
+
+    // Preserve and chain any existing non-TokenBar statusLine command
+    if let Some(existing_sl) = root_obj.get("statusLine").cloned() {
+        if !is_tokenbar_statusline(&existing_sl) {
+            let orig_json = serde_json::to_vec_pretty(&existing_sl)
+                .map_err(|e| format!("Falha ao serializar statusLine original: {}", e))?;
+            atomic_write_bytes(&data_dir.join(ORIGINAL_STATUSLINE_FILENAME), &orig_json)?;
+
+            if let Some(cmd) = existing_sl.get("command").and_then(Value::as_str) {
+                if !cmd.trim().is_empty() {
+                    atomic_write_bytes(
+                        &data_dir.join(CHAINED_COMMAND_FILENAME),
+                        cmd.trim().as_bytes(),
+                    )?;
+                }
+            }
+        }
+    }
+
+    let hook_cmd = format_command_path(&hook_dst);
+    root_obj.insert(
+        "statusLine".to_string(),
+        json!({
+            "type": "command",
+            "command": hook_cmd,
+        }),
+    );
+
+    let updated = serde_json::to_vec_pretty(&Value::Object(root_obj))
+        .map_err(|e| format!("Falha ao serializar settings.json: {}", e))?;
+    atomic_write_bytes(&settings_path, &updated)?;
+
+    Ok(detect_integration(claude_dir, data_dir))
+}
+
+pub fn uninstall_integration(
+    claude_dir: &Path,
+    data_dir: &Path,
+) -> Result<ClaudeIntegrationStatus, String> {
+    let settings_path = claude_dir.join("settings.json");
+    if settings_path.is_file() {
+        let raw = fs::read_to_string(&settings_path)
+            .map_err(|e| format!("Falha ao ler {:?}: {}", settings_path, e))?;
+        let parsed: Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("settings.json inválido: {}", e))?;
+        let mut root_obj = match parsed {
+            Value::Object(map) => map,
+            _ => return Err("settings.json não é um objeto JSON.".to_string()),
+        };
+
+        let timestamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let backup_path = claude_dir.join(format!("settings.json.tokenbar-backup-{}.json", timestamp));
+        let _ = fs::write(&backup_path, raw.as_bytes());
+
+        let orig_path = data_dir.join(ORIGINAL_STATUSLINE_FILENAME);
+        if orig_path.is_file() {
+            let orig_raw = fs::read_to_string(&orig_path)
+                .map_err(|e| format!("Falha ao ler backup do statusLine: {}", e))?;
+            let orig_val: Value = serde_json::from_str(&orig_raw)
+                .map_err(|e| format!("Backup do statusLine inválido: {}", e))?;
+            root_obj.insert("statusLine".to_string(), orig_val);
+            let _ = fs::remove_file(&orig_path);
+        } else if root_obj.get("statusLine").is_some_and(is_tokenbar_statusline) {
+            root_obj.remove("statusLine");
+        }
+
+        let updated = serde_json::to_vec_pretty(&Value::Object(root_obj))
+            .map_err(|e| format!("Falha ao serializar settings.json: {}", e))?;
+        atomic_write_bytes(&settings_path, &updated)?;
+    }
+
+    let _ = fs::remove_file(data_dir.join(CHAINED_COMMAND_FILENAME));
+
+    Ok(detect_integration(claude_dir, data_dir))
+}
+
+fn parse_claude_window(obj: &Value, id: &str, label: &str, window_minutes: u32, now: i64) -> Option<UsageWindow> {
+    let used_pct = obj.get("used_percentage").and_then(Value::as_f64)?;
+    let remaining = (100.0 - used_pct).clamp(0.0, 100.0);
+    let resets_at = obj.get("resets_at").and_then(parse_timestamp_unix);
+
+    let mut w = UsageWindow {
+        id: id.to_string(),
+        label: label.to_string(),
+        remaining_percent: remaining,
+        resets_at_unix: resets_at,
+        window_minutes: Some(window_minutes),
+        auto_reset_applied: false,
+    };
+    apply_auto_reset(&mut w, now);
+    Some(w)
+}
+
+pub fn parse_claude_statusline(
+    raw: &str,
+    file_mtime_unix: i64,
+    now: i64,
+    enabled: bool,
+) -> ProviderSnapshot {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return ProviderSnapshot::empty(
+            ProviderId::Claude,
+            enabled,
+            ProviderStatus::Error,
+            Some("JSON inválido no statusLine do Claude.".to_string()),
+        );
+    };
+
+    let Some(rate_limits) = val.get("rate_limits") else {
+        return ProviderSnapshot::empty(
+            ProviderId::Claude,
+            enabled,
+            ProviderStatus::AwaitingData,
+            Some("Aguardando dados de limite no próximo prompt do Claude Code.".to_string()),
+        );
+    };
+
+    let mut windows = Vec::new();
+    if let Some(five) = rate_limits.get("five_hour") {
+        if let Some(w) = parse_claude_window(five, "five_hour", "5h", 300, now) {
+            windows.push(w);
+        }
+    }
+    if let Some(seven) = rate_limits.get("seven_day") {
+        if let Some(w) = parse_claude_window(seven, "seven_day", "7d", 10080, now) {
+            windows.push(w);
+        }
+    }
+
+    if windows.is_empty() {
+        return ProviderSnapshot::empty(
+            ProviderId::Claude,
+            enabled,
+            ProviderStatus::AwaitingData,
+            Some("Sem janelas de rate limit no último evento.".to_string()),
+        );
+    }
+
+    let (critical_remaining, critical_window_label) = compute_critical(&windows, &[]);
+    let is_stale = (now - file_mtime_unix) > CLAUDE_STALE_SECONDS;
+
+    ProviderSnapshot {
+        id: ProviderId::Claude,
+        tag: ProviderId::Claude.tag().to_string(),
+        display_name: ProviderId::Claude.display_name().to_string(),
+        enabled,
+        status: ProviderStatus::Ok,
+        status_message: None,
+        critical_remaining,
+        critical_window_label,
+        windows,
+        groups: Vec::new(),
+        plan_type: None,
+        source: Some("statusLine".to_string()),
+        updated_at_unix: Some(file_mtime_unix),
+        is_stale,
+    }
+}
+
+pub fn read_cached_statusline(
+    data_dir: &Path,
+    installed: bool,
+    enabled: bool,
+    now: i64,
+) -> ProviderSnapshot {
+    let path = statusline_output_path(data_dir);
+    if !path.is_file() {
+        let (status, msg) = if installed {
+            (
+                ProviderStatus::AwaitingData,
+                Some("Conectado! Envie um prompt no Claude Code para receber a primeira leitura.".to_string()),
+            )
+        } else {
+            (
+                ProviderStatus::NotConfigured,
+                Some("Integração não configurada. Use o botão de 1 clique abaixo.".to_string()),
+            )
+        };
+        return ProviderSnapshot::empty(ProviderId::Claude, enabled, status, msg);
+    }
+
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return ProviderSnapshot::empty(
+            ProviderId::Claude,
+            enabled,
+            ProviderStatus::Error,
+            Some("Não foi possível ler claude-statusline.json.".to_string()),
+        );
+    };
+    let mtime = fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .map(system_time_to_unix)
+        .unwrap_or(now);
+
+    parse_claude_statusline(&raw, mtime, now, enabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn parses_statusline_and_computes_critical() {
+        let sample = r#"{
+            "model": {"display_name": "Claude Opus"},
+            "rate_limits": {
+                "five_hour": {"used_percentage": 62.5, "resets_at": 2000005000},
+                "seven_day": {"used_percentage": 20.0, "resets_at": "2033-05-20T00:00:00Z"}
+            }
+        }"#;
+        let snap = parse_claude_statusline(sample, 2000000000, 2000000100, true);
+        assert_eq!(snap.status, ProviderStatus::Ok);
+        assert!(!snap.is_stale);
+        assert_eq!(snap.windows.len(), 2);
+        assert!((snap.windows[0].remaining_percent - 37.5).abs() < 0.01);
+        assert!((snap.windows[1].remaining_percent - 80.0).abs() < 0.01);
+        assert!((snap.critical_remaining.unwrap() - 37.5).abs() < 0.01);
+        assert_eq!(snap.critical_window_label.as_deref(), Some("5h"));
+    }
+
+    #[test]
+    fn auto_resets_expired_window_and_flags_stale() {
+        let sample = r#"{
+            "rate_limits": {
+                "five_hour": {"used_percentage": 95.0, "resets_at": 1999999000},
+                "seven_day": {"used_percentage": 30.0, "resets_at": 2000500000}
+            }
+        }"#;
+        let snap = parse_claude_statusline(sample, 1999990000, 2000000000, true);
+        assert!(snap.is_stale);
+        assert!(snap.windows[0].auto_reset_applied);
+        assert!((snap.windows[0].remaining_percent - 100.0).abs() < 0.01);
+        assert!((snap.windows[1].remaining_percent - 70.0).abs() < 0.01);
+        assert!((snap.critical_remaining.unwrap() - 70.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn install_preserves_orca_hooks_chains_statusline_and_restores() {
+        let tmp = tempdir().unwrap();
+        let claude_dir = tmp.path().join(".claude");
+        let data_dir = tmp.path().join("TokenBar");
+        let fake_hook = tmp.path().join("tokenbar-hook.exe");
+        fs::create_dir_all(&claude_dir).unwrap();
+        fs::write(&fake_hook, b"MZ-fake").unwrap();
+
+        let original_cmd = r#"input=$(cat); echo "$input" | jq -r '.model.display_name'"#;
+        let original_settings = json!({
+            "model": "opus",
+            "hooks": {
+                "SessionStart": [{
+                    "hooks": [{"type": "command", "command": "C:/Users/test/.orca/orca-agent-hook.exe claude"}]
+                }]
+            },
+            "statusLine": {
+                "type": "command",
+                "command": original_cmd
+            }
+        });
+        fs::write(
+            claude_dir.join("settings.json"),
+            serde_json::to_string_pretty(&original_settings).unwrap(),
+        )
+        .unwrap();
+
+        let status = install_integration(&claude_dir, &data_dir, &fake_hook).unwrap();
+        assert!(status.installed);
+        assert!(status.chained_previous);
+        assert!(status.last_backup_path.is_some());
+
+        // Chained command preserved
+        let chained = fs::read_to_string(data_dir.join(CHAINED_COMMAND_FILENAME)).unwrap();
+        assert_eq!(chained, original_cmd);
+
+        // Orca hooks and model untouched
+        let updated: Value = serde_json::from_str(
+            &fs::read_to_string(claude_dir.join("settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updated["model"], "opus");
+        assert_eq!(updated["hooks"], original_settings["hooks"]);
+        assert!(updated["statusLine"]["command"]
+            .as_str()
+            .unwrap()
+            .contains("tokenbar-hook.exe"));
+
+        // Restore original
+        let after = uninstall_integration(&claude_dir, &data_dir).unwrap();
+        assert!(!after.installed);
+        assert!(!after.chained_previous);
+        let restored: Value = serde_json::from_str(
+            &fs::read_to_string(claude_dir.join("settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(restored["statusLine"]["command"], original_cmd);
+        assert_eq!(restored["hooks"], original_settings["hooks"]);
+    }
+}

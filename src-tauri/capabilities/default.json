@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default TokenBar capabilities for widget and panel windows",
+  "windows": ["widget", "widget-secondary", "panel"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "notification:default",
+    "autostart:default"
+  ]
+}

@@ -1,0 +1,225 @@
+mod alerts;
+mod commands;
+mod config;
+mod models;
+mod providers;
+mod tray;
+mod win32;
+
+use commands::{
+    current_settings, emit_and_sync, get_snapshot, hide_panel, init_defaults_and_data_dir,
+    install_claude_hook, make_initial_state, poll_agy_and_update, poll_codex_rpc_and_update,
+    refresh_now, reload_claude_from_disk, reload_codex_from_sessions, toggle_panel,
+    uninstall_claude_hook, update_settings, AppState,
+};
+use config::save_settings;
+use notify::{Event, RecursiveMode, Watcher};
+use providers::claude::STATUSLINE_FILENAME;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use tauri::{Manager, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tray::build_tray;
+use win32::{configure_panel_hwnd, configure_widget_hwnd, hide_panel as win32_hide_panel, spawn_positioner_thread};
+
+fn spawn_claude_watcher(app: tauri::AppHandle) {
+    let data_dir = app.state::<AppState>().data_dir.clone();
+    std::thread::spawn(move || {
+        let _ = std::fs::create_dir_all(&data_dir);
+        let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
+        let Ok(mut watcher) = notify::recommended_watcher(move |res| {
+            let _ = tx.send(res);
+        }) else {
+            return;
+        };
+        if watcher.watch(&data_dir, RecursiveMode::NonRecursive).is_err() {
+            return;
+        }
+
+        let mut last_reload = Instant::now() - Duration::from_secs(10);
+        for res in rx {
+            let Ok(event) = res else {
+                continue;
+            };
+            let hits_statusline = event.paths.iter().any(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case(STATUSLINE_FILENAME))
+            });
+            if hits_statusline && last_reload.elapsed() >= Duration::from_millis(200) {
+                last_reload = Instant::now();
+                reload_claude_from_disk(&app);
+            }
+        }
+    });
+}
+
+fn spawn_codex_watcher(app: tauri::AppHandle) {
+    let sessions_dir = app.state::<AppState>().codex_sessions_dir.clone();
+    std::thread::spawn(move || {
+        if !sessions_dir.is_dir() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
+        let Ok(mut watcher) = notify::recommended_watcher(move |res| {
+            let _ = tx.send(res);
+        }) else {
+            return;
+        };
+        if watcher.watch(&sessions_dir, RecursiveMode::Recursive).is_err() {
+            return;
+        }
+
+        let mut last_reload = Instant::now() - Duration::from_secs(10);
+        for res in rx {
+            let Ok(event) = res else {
+                continue;
+            };
+            let hits_rollout = event.paths.iter().any(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+            });
+            if hits_rollout && last_reload.elapsed() >= Duration::from_millis(500) {
+                last_reload = Instant::now();
+                reload_codex_from_sessions(&app);
+            }
+        }
+    });
+}
+
+fn spawn_background_pollers(app: tauri::AppHandle) {
+    // Initial async fetch in parallel
+    let app_init_cdx = app.clone();
+    tauri::async_runtime::spawn(async move {
+        poll_codex_rpc_and_update(&app_init_cdx).await;
+    });
+    let app_init_agy = app.clone();
+    tauri::async_runtime::spawn(async move {
+        poll_agy_and_update(&app_init_agy).await;
+    });
+
+    // Periodic timer tick: re-evaluate auto-resets & Claude >30m stale state every 30s
+    let app_tick = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let _ = emit_and_sync(&app_tick);
+        }
+    });
+
+    // Codex app-server every 10 minutes
+    let app_cdx = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if current_settings(&app_cdx).providers.codex {
+                poll_codex_rpc_and_update(&app_cdx).await;
+            }
+        }
+    });
+
+    // Antigravity usage every 5 minutes
+    let app_agy = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(300));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if current_settings(&app_agy).providers.antigravity {
+                poll_agy_and_update(&app_agy).await;
+            }
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let state = make_initial_state();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .plugin(tauri_plugin_notification::init())
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            refresh_now,
+            toggle_panel,
+            hide_panel,
+            update_settings,
+            install_claude_hook,
+            uninstall_claude_hook
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            init_defaults_and_data_dir(&handle);
+
+            // First-run autostart default (enabled by default in HKCU\...\Run)
+            {
+                let st = handle.state::<AppState>();
+                let maybe_save = if let Ok(mut settings) = st.settings.write() {
+                    if !settings.autostart_initialized {
+                        if settings.autostart_enabled {
+                            let _ = handle.autolaunch().enable();
+                        }
+                        settings.autostart_initialized = true;
+                        Some(settings.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(s) = maybe_save {
+                    let _ = save_settings(&st.data_dir, &s);
+                }
+            }
+
+            if let Some(w) = handle.get_webview_window("widget") {
+                configure_widget_hwnd(&w);
+            }
+            if let Some(p) = handle.get_webview_window("panel") {
+                configure_panel_hwnd(&p);
+                let panel_app = handle.clone();
+                p.on_window_event(move |event| {
+                    if let WindowEvent::Focused(false) = event {
+                        let recently_opened = panel_app
+                            .state::<AppState>()
+                            .panel_last_opened
+                            .read()
+                            .ok()
+                            .and_then(|g| *g)
+                            .is_some_and(|t| t.elapsed() < Duration::from_millis(220));
+                        if !recently_opened {
+                            win32_hide_panel(&panel_app);
+                        }
+                    }
+                });
+            }
+
+            let initial_snap = handle.state::<AppState>().build_snapshot();
+            if let Ok(tray_handles) = build_tray(&handle, &initial_snap) {
+                if let Ok(mut g) = handle.state::<AppState>().tray.write() {
+                    *g = Some(tray_handles);
+                }
+            }
+
+            let settings_arc = handle.state::<AppState>().settings.clone();
+            let floating_arc = handle.state::<AppState>().floating_state.clone();
+            spawn_positioner_thread(handle.clone(), settings_arc, floating_arc);
+            spawn_claude_watcher(handle.clone());
+            spawn_codex_watcher(handle.clone());
+            spawn_background_pollers(handle.clone());
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running TokenBar");
+}

@@ -1,0 +1,507 @@
+use crate::alerts::AlertTracker;
+use crate::config::{resolve_claude_dir, resolve_codex_sessions_dir, resolve_data_dir, save_settings};
+use crate::models::{
+    AppSettings, AppSnapshot, ClaudeIntegrationStatus, ProviderId, ProviderSnapshot,
+    ProviderStatus, SettingsPatch,
+};
+use crate::providers::antigravity::{find_agy_exe, poll_agy_usage};
+use crate::providers::claude::{
+    detect_integration, find_bundled_hook_exe, install_integration, read_cached_statusline,
+    uninstall_integration,
+};
+use crate::providers::codex::{
+    find_codex_exe, poll_codex_app_server, read_latest_rollout_snapshot,
+};
+use crate::providers::{now_unix, refresh_snapshot_timers};
+use crate::tray::{sync_tray, TrayHandles};
+use crate::win32::{
+    ensure_panel_topmost_no_resize, enumerate_monitors, hide_panel as win32_hide_panel,
+    position_and_show_panel, PanelSource,
+};
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_notification::NotificationExt;
+
+pub struct AppState {
+    pub data_dir: PathBuf,
+    pub claude_dir: PathBuf,
+    pub codex_sessions_dir: PathBuf,
+    pub settings: Arc<RwLock<AppSettings>>,
+    pub floating_state: Arc<RwLock<bool>>,
+    pub claude_snap: RwLock<ProviderSnapshot>,
+    pub codex_snap: RwLock<ProviderSnapshot>,
+    pub agy_snap: RwLock<ProviderSnapshot>,
+    pub claude_integration: RwLock<ClaudeIntegrationStatus>,
+    pub alerts: RwLock<AlertTracker>,
+    pub refreshing: RwLock<bool>,
+    pub panel_last_opened: RwLock<Option<Instant>>,
+    pub tray: RwLock<Option<TrayHandles>>,
+}
+
+impl AppState {
+    pub fn build_snapshot(&self) -> AppSnapshot {
+        let now = now_unix();
+        let settings = self.settings.read().map(|s| s.clone()).unwrap_or_default();
+        let is_floating = self.floating_state.read().map(|f| *f).unwrap_or(false);
+        let refreshing = self.refreshing.read().map(|r| *r).unwrap_or(false);
+        let claude_integration = self
+            .claude_integration
+            .read()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+
+        let mut cld = self
+            .claude_snap
+            .read()
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| ProviderSnapshot::empty(ProviderId::Claude, settings.providers.claude, ProviderStatus::NotConfigured, None));
+        let mut cdx = self
+            .codex_snap
+            .read()
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| ProviderSnapshot::empty(ProviderId::Codex, settings.providers.codex, ProviderStatus::AwaitingData, None));
+        let mut agy = self
+            .agy_snap
+            .read()
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| ProviderSnapshot::empty(ProviderId::Antigravity, settings.providers.antigravity, ProviderStatus::AwaitingData, None));
+
+        cld.enabled = settings.providers.claude;
+        cdx.enabled = settings.providers.codex;
+        agy.enabled = settings.providers.antigravity;
+
+        refresh_snapshot_timers(&mut cld, now, true);
+        refresh_snapshot_timers(&mut cdx, now, false);
+        refresh_snapshot_timers(&mut agy, now, false);
+
+        AppSnapshot {
+            providers: vec![cld, cdx, agy],
+            settings,
+            claude_integration,
+            monitors: enumerate_monitors(),
+            is_floating,
+            refreshing,
+        }
+    }
+}
+
+pub fn emit_and_sync(app: &AppHandle) -> AppSnapshot {
+    let state = app.state::<AppState>();
+    let snapshot = state.build_snapshot();
+
+    // Evaluate threshold alerts
+    let pending_alerts = if let Ok(mut alerts) = state.alerts.write() {
+        alerts.evaluate(&snapshot.providers, &snapshot.settings, &state.data_dir)
+    } else {
+        Vec::new()
+    };
+
+    for alert in pending_alerts {
+        let _ = app
+            .notification()
+            .builder()
+            .title(&alert.title)
+            .body(&alert.body)
+            .show();
+    }
+
+    if let Ok(guard) = state.tray.read() {
+        if let Some(handles) = guard.as_ref() {
+            sync_tray(app, handles, &snapshot);
+        }
+    }
+
+    let _ = app.emit("tokenbar://snapshot", &snapshot);
+    snapshot
+}
+
+pub fn current_settings(app: &AppHandle) -> AppSettings {
+    app.state::<AppState>()
+        .settings
+        .read()
+        .map(|s| s.clone())
+        .unwrap_or_default()
+}
+
+pub fn reload_claude_from_disk(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let enabled = current_settings(app).providers.claude;
+    if !enabled {
+        return;
+    }
+    let integration = detect_integration(&state.claude_dir, &state.data_dir);
+    let snap = read_cached_statusline(&state.data_dir, integration.installed, enabled, now_unix());
+    if let Ok(mut g) = state.claude_integration.write() {
+        *g = integration;
+    }
+    if let Ok(mut g) = state.claude_snap.write() {
+        *g = snap;
+    }
+    let _ = emit_and_sync(app);
+}
+
+pub fn reload_codex_from_sessions(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let enabled = current_settings(app).providers.codex;
+    if !enabled {
+        return;
+    }
+    if let Some(snap) = read_latest_rollout_snapshot(&state.codex_sessions_dir, now_unix(), enabled) {
+        if let Ok(mut g) = state.codex_snap.write() {
+            // Only replace if newer than or equal to current snapshot
+            let current_ts = g.updated_at_unix.unwrap_or(0);
+            let new_ts = snap.updated_at_unix.unwrap_or(0);
+            if g.status != ProviderStatus::Ok || new_ts >= current_ts {
+                *g = snap;
+            }
+        }
+        let _ = emit_and_sync(app);
+    }
+}
+
+pub async fn poll_codex_rpc_and_update(app: &AppHandle) {
+    let enabled = current_settings(app).providers.codex;
+    if !enabled {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let Some(exe) = find_codex_exe() else {
+        if let Ok(mut g) = state.codex_snap.write() {
+            if g.status != ProviderStatus::Ok {
+                *g = ProviderSnapshot::empty(
+                    ProviderId::Codex,
+                    enabled,
+                    ProviderStatus::Error,
+                    Some("Executável codex.exe não encontrado.".to_string()),
+                );
+            }
+        }
+        let _ = emit_and_sync(app);
+        return;
+    };
+
+    match poll_codex_app_server(&exe, now_unix(), enabled).await {
+        Ok(snap) => {
+            if let Ok(mut g) = state.codex_snap.write() {
+                *g = snap;
+            }
+        }
+        Err(err) => {
+            if let Ok(mut g) = state.codex_snap.write() {
+                if g.status != ProviderStatus::Ok {
+                    *g = ProviderSnapshot::empty(
+                        ProviderId::Codex,
+                        enabled,
+                        ProviderStatus::Error,
+                        Some(err),
+                    );
+                } else {
+                    g.status_message = Some(err);
+                }
+            }
+        }
+    }
+    let _ = emit_and_sync(app);
+}
+
+pub async fn poll_agy_and_update(app: &AppHandle) {
+    let enabled = current_settings(app).providers.antigravity;
+    if !enabled {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let Some(exe) = find_agy_exe() else {
+        if let Ok(mut g) = state.agy_snap.write() {
+            *g = ProviderSnapshot::empty(
+                ProviderId::Antigravity,
+                enabled,
+                ProviderStatus::Error,
+                Some("Executável agy.exe não encontrado.".to_string()),
+            );
+        }
+        let _ = emit_and_sync(app);
+        return;
+    };
+
+    match poll_agy_usage(&exe, now_unix(), enabled).await {
+        Ok(snap) => {
+            if let Ok(mut g) = state.agy_snap.write() {
+                *g = snap;
+            }
+        }
+        Err(err) => {
+            if let Ok(mut g) = state.agy_snap.write() {
+                if g.status != ProviderStatus::Ok {
+                    *g = ProviderSnapshot::empty(
+                        ProviderId::Antigravity,
+                        enabled,
+                        ProviderStatus::Error,
+                        Some(err),
+                    );
+                } else {
+                    g.status_message = Some(err);
+                }
+            }
+        }
+    }
+    let _ = emit_and_sync(app);
+}
+
+pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String> {
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut r) = state.refreshing.write() {
+            *r = true;
+        };
+    }
+    let _ = emit_and_sync(app);
+
+    let settings = current_settings(app);
+    if settings.providers.claude {
+        reload_claude_from_disk(app);
+    }
+
+    let app_cdx = app.clone();
+    let app_agy = app.clone();
+    let cdx_task = tokio::spawn(async move {
+        if settings.providers.codex {
+            reload_codex_from_sessions(&app_cdx);
+            poll_codex_rpc_and_update(&app_cdx).await;
+        }
+    });
+    let agy_task = tokio::spawn(async move {
+        if settings.providers.antigravity {
+            poll_agy_and_update(&app_agy).await;
+        }
+    });
+
+    let _ = tokio::join!(cdx_task, agy_task);
+
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut r) = state.refreshing.write() {
+            *r = false;
+        };
+    }
+    Ok(emit_and_sync(app))
+}
+
+pub fn toggle_panel_internal(app: &AppHandle, source: PanelSource, widget_label: Option<&str>) {
+    let state = app.state::<AppState>();
+    let Some(panel) = app.get_webview_window("panel") else {
+        return;
+    };
+
+    let visible = panel.is_visible().unwrap_or(false);
+    let recently_opened = state
+        .panel_last_opened
+        .read()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(220));
+
+    if visible && !recently_opened {
+        win32_hide_panel(app);
+        return;
+    }
+
+    let origin = position_and_show_panel(app, source, widget_label);
+    if let Ok(mut g) = state.panel_last_opened.write() {
+        *g = Some(Instant::now());
+    }
+    let _ = app.emit("tokenbar://panel-open", origin);
+    ensure_panel_topmost_no_resize(app);
+}
+
+pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result<AppSnapshot, String> {
+    let state = app.state::<AppState>();
+    let mut autostart_changed: Option<bool> = None;
+
+    let (prev_codex, prev_agy, next_settings) = {
+        let mut guard = state
+            .settings
+            .write()
+            .map_err(|_| "Falha ao travar configurações.".to_string())?;
+        let prev_codex = guard.providers.codex;
+        let prev_agy = guard.providers.antigravity;
+
+        if let Some(p) = patch.providers {
+            guard.providers = p;
+        }
+        if let Some(pos) = patch.taskbar_position {
+            guard.taskbar_position = pos;
+        }
+        if let Some(off) = patch.offset_x {
+            guard.offset_x = off.clamp(-800, 800);
+        }
+        if let Some(av) = patch.always_visible {
+            guard.always_visible = av;
+        }
+        if let Some(mm) = patch.monitor_mode {
+            guard.monitor_mode = mm;
+        }
+        if let Some(ae) = patch.autostart_enabled {
+            if guard.autostart_enabled != ae {
+                autostart_changed = Some(ae);
+            }
+            guard.autostart_enabled = ae;
+            guard.autostart_initialized = true;
+        }
+        if let Some(ne) = patch.notifications_enabled {
+            guard.notifications_enabled = ne;
+        }
+
+        let clone = guard.clone();
+        (prev_codex, prev_agy, clone)
+    };
+
+    if let Some(enable) = autostart_changed {
+        let autolaunch = app.autolaunch();
+        let res = if enable {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        if let Err(err) = res {
+            eprintln!("Falha ao atualizar autostart: {}", err);
+        }
+    }
+
+    save_settings(&state.data_dir, &next_settings)?;
+
+    // Kick off immediate collection if a provider was just re-enabled
+    if !prev_codex && next_settings.providers.codex {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            reload_codex_from_sessions(&handle);
+            poll_codex_rpc_and_update(&handle).await;
+        });
+    }
+    if !prev_agy && next_settings.providers.antigravity {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            poll_agy_and_update(&handle).await;
+        });
+    }
+
+    Ok(emit_and_sync(app))
+}
+
+#[tauri::command]
+pub fn get_snapshot(state: State<'_, AppState>) -> AppSnapshot {
+    state.build_snapshot()
+}
+
+#[tauri::command]
+pub async fn refresh_now(app: AppHandle) -> Result<AppSnapshot, String> {
+    refresh_now_internal(&app).await
+}
+
+#[tauri::command]
+pub fn toggle_panel(app: AppHandle, source: String, window_label: Option<String>) {
+    let src = if source.eq_ignore_ascii_case("widget") {
+        PanelSource::Widget
+    } else {
+        PanelSource::Tray
+    };
+    toggle_panel_internal(&app, src, window_label.as_deref());
+}
+
+#[tauri::command]
+pub fn hide_panel(app: AppHandle) {
+    win32_hide_panel(&app);
+}
+
+#[tauri::command]
+pub fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<AppSnapshot, String> {
+    update_settings_internal(&app, patch)
+}
+
+#[tauri::command]
+pub fn install_claude_hook(app: AppHandle) -> Result<AppSnapshot, String> {
+    let state = app.state::<AppState>();
+    let hook_src = find_bundled_hook_exe().ok_or_else(|| {
+        "Não foi possível localizar tokenbar-hook.exe junto ao executável do TokenBar. Compile o workspace (cargo build --workspace).".to_string()
+    })?;
+    let status = install_integration(&state.claude_dir, &state.data_dir, &hook_src)?;
+    if let Ok(mut g) = state.claude_integration.write() {
+        *g = status.clone();
+    }
+    let enabled = current_settings(&app).providers.claude;
+    let snap = read_cached_statusline(&state.data_dir, status.installed, enabled, now_unix());
+    if let Ok(mut g) = state.claude_snap.write() {
+        *g = snap;
+    }
+    Ok(emit_and_sync(&app))
+}
+
+#[tauri::command]
+pub fn uninstall_claude_hook(app: AppHandle) -> Result<AppSnapshot, String> {
+    let state = app.state::<AppState>();
+    let status = uninstall_integration(&state.claude_dir, &state.data_dir)?;
+    if let Ok(mut g) = state.claude_integration.write() {
+        *g = status.clone();
+    }
+    let enabled = current_settings(&app).providers.claude;
+    let snap = read_cached_statusline(&state.data_dir, status.installed, enabled, now_unix());
+    if let Ok(mut g) = state.claude_snap.write() {
+        *g = snap;
+    }
+    Ok(emit_and_sync(&app))
+}
+
+pub fn make_initial_state() -> AppState {
+    let data_dir = resolve_data_dir();
+    let claude_dir = resolve_claude_dir();
+    let codex_sessions_dir = resolve_codex_sessions_dir();
+    let settings = crate::config::load_settings(&data_dir);
+    let now = now_unix();
+
+    let claude_integration = detect_integration(&claude_dir, &data_dir);
+    let claude_snap = read_cached_statusline(
+        &data_dir,
+        claude_integration.installed,
+        settings.providers.claude,
+        now,
+    );
+    let codex_snap = read_latest_rollout_snapshot(&codex_sessions_dir, now, settings.providers.codex)
+        .unwrap_or_else(|| {
+            ProviderSnapshot::empty(
+                ProviderId::Codex,
+                settings.providers.codex,
+                ProviderStatus::AwaitingData,
+                Some("Carregando limites do Codex...".to_string()),
+            )
+        });
+    let agy_snap = ProviderSnapshot::empty(
+        ProviderId::Antigravity,
+        settings.providers.antigravity,
+        ProviderStatus::AwaitingData,
+        Some("Carregando limites do Antigravity...".to_string()),
+    );
+    let alerts = AlertTracker::load(&data_dir);
+
+    AppState {
+        data_dir,
+        claude_dir,
+        codex_sessions_dir,
+        settings: Arc::new(RwLock::new(settings)),
+        floating_state: Arc::new(RwLock::new(false)),
+        claude_snap: RwLock::new(claude_snap),
+        codex_snap: RwLock::new(codex_snap),
+        agy_snap: RwLock::new(agy_snap),
+        claude_integration: RwLock::new(claude_integration),
+        alerts: RwLock::new(alerts),
+        refreshing: RwLock::new(false),
+        panel_last_opened: RwLock::new(None),
+        tray: RwLock::new(None),
+    }
+}
+
+pub fn init_defaults_and_data_dir(app: &AppHandle) {
+    let _ = resolve_data_dir();
+    let _ = std::fs::create_dir_all(app.state::<AppState>().data_dir.clone());
+}

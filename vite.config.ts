@@ -1,0 +1,25 @@
+import { defineConfig } from "vite";
+import { resolve } from "node:path";
+
+export default defineConfig({
+  clearScreen: false,
+  server: {
+    port: 1420,
+    strictPort: true,
+    watch: {
+      ignored: ["**/src-tauri/**", "**/crates/**"],
+    },
+  },
+  build: {
+    target: "es2022",
+    minify: "esbuild",
+    sourcemap: false,
+    rollupOptions: {
+      input: {
+        index: resolve(__dirname, "index.html"),
+        widget: resolve(__dirname, "widget.html"),
+        panel: resolve(__dirname, "panel.html"),
+      },
+    },
+  },
+});

@@ -1,0 +1,269 @@
+use crate::models::{AppSnapshot, ProviderId, SettingsPatch};
+use crate::win32::tray_icon::{render_tray_icon, TRAY_ICON_SIZE};
+use crate::win32::PanelSource;
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Wry};
+
+pub struct TrayHandles {
+    pub always_visible: CheckMenuItem<Wry>,
+    pub autostart: CheckMenuItem<Wry>,
+    pub notifications: CheckMenuItem<Wry>,
+    pub toggle_claude: CheckMenuItem<Wry>,
+    pub toggle_codex: CheckMenuItem<Wry>,
+    pub toggle_antigravity: CheckMenuItem<Wry>,
+}
+
+fn provider_critical(snapshot: &AppSnapshot, id: ProviderId) -> Option<f64> {
+    snapshot
+        .providers
+        .iter()
+        .find(|p| p.id == id && p.enabled)
+        .and_then(|p| p.critical_remaining)
+}
+
+fn format_tooltip(snapshot: &AppSnapshot) -> String {
+    let mut lines = vec!["TokenBar — Limites de IA".to_string()];
+    for p in &snapshot.providers {
+        if !p.enabled {
+            lines.push(format!("{}: oculto", p.tag));
+        } else if let Some(pct) = p.critical_remaining {
+            let win = p
+                .critical_window_label
+                .as_deref()
+                .map(|w| format!(" ({})", w))
+                .unwrap_or_default();
+            lines.push(format!("{}: {:.0}%{}", p.tag, pct.round(), win));
+        } else {
+            lines.push(format!("{}: --", p.tag));
+        }
+    }
+    lines.join("\n")
+}
+
+pub fn build_tray(
+    app: &AppHandle,
+    initial: &AppSnapshot,
+) -> Result<TrayHandles, Box<dyn std::error::Error>> {
+    let open_item = MenuItem::with_id(app, "open_panel", "Abrir painel", true, None::<&str>)?;
+    let refresh_item = MenuItem::with_id(app, "refresh_now", "Atualizar agora", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+
+    let always_visible = CheckMenuItem::with_id(
+        app,
+        "always_visible",
+        "Sempre visível (ignorar Auto-Hide)",
+        true,
+        initial.settings.always_visible,
+        None::<&str>,
+    )?;
+    let autostart = CheckMenuItem::with_id(
+        app,
+        "autostart",
+        "Iniciar com o Windows",
+        true,
+        initial.settings.autostart_enabled,
+        None::<&str>,
+    )?;
+    let notifications = CheckMenuItem::with_id(
+        app,
+        "notifications",
+        "Notificações (≤ 15%)",
+        true,
+        initial.settings.notifications_enabled,
+        None::<&str>,
+    )?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+
+    let toggle_claude = CheckMenuItem::with_id(
+        app,
+        "toggle_claude",
+        "Claude Code (CLD)",
+        true,
+        initial.settings.providers.claude,
+        None::<&str>,
+    )?;
+    let toggle_codex = CheckMenuItem::with_id(
+        app,
+        "toggle_codex",
+        "ChatGPT / Codex (CDX)",
+        true,
+        initial.settings.providers.codex,
+        None::<&str>,
+    )?;
+    let toggle_antigravity = CheckMenuItem::with_id(
+        app,
+        "toggle_antigravity",
+        "Antigravity (AGY)",
+        true,
+        initial.settings.providers.antigravity,
+        None::<&str>,
+    )?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open_item,
+            &refresh_item,
+            &sep1,
+            &always_visible,
+            &autostart,
+            &notifications,
+            &sep2,
+            &toggle_claude,
+            &toggle_codex,
+            &toggle_antigravity,
+            &sep3,
+            &quit_item,
+        ],
+    )?;
+
+    let rgba = render_tray_icon(
+        provider_critical(initial, ProviderId::Claude),
+        provider_critical(initial, ProviderId::Codex),
+        provider_critical(initial, ProviderId::Antigravity),
+    );
+    let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);
+
+    let _tray = TrayIconBuilder::with_id("tokenbar-tray")
+        .icon(icon)
+        .tooltip(format_tooltip(initial))
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            let app_handle = app.clone();
+            match event.id.as_ref() {
+                "open_panel" => {
+                    crate::commands::toggle_panel_internal(&app_handle, PanelSource::Tray, None);
+                }
+                "refresh_now" => {
+                    tauri::async_runtime::spawn(async move {
+                        let _ = crate::commands::refresh_now_internal(&app_handle).await;
+                    });
+                }
+                "always_visible" => {
+                    let current = crate::commands::current_settings(&app_handle);
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            always_visible: Some(!current.always_visible),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "autostart" => {
+                    let current = crate::commands::current_settings(&app_handle);
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            autostart_enabled: Some(!current.autostart_enabled),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "notifications" => {
+                    let current = crate::commands::current_settings(&app_handle);
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            notifications_enabled: Some(!current.notifications_enabled),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "toggle_claude" => {
+                    let mut providers = crate::commands::current_settings(&app_handle).providers;
+                    providers.claude = !providers.claude;
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            providers: Some(providers),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "toggle_codex" => {
+                    let mut providers = crate::commands::current_settings(&app_handle).providers;
+                    providers.codex = !providers.codex;
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            providers: Some(providers),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "toggle_antigravity" => {
+                    let mut providers = crate::commands::current_settings(&app_handle).providers;
+                    providers.antigravity = !providers.antigravity;
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            providers: Some(providers),
+                            ..Default::default()
+                        },
+                    );
+                }
+                "quit" => {
+                    app_handle.exit(0);
+                }
+                _ => {}
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle().clone();
+                crate::commands::toggle_panel_internal(&app, PanelSource::Tray, None);
+            }
+        })
+        .build(app)?;
+
+    Ok(TrayHandles {
+        always_visible,
+        autostart,
+        notifications,
+        toggle_claude,
+        toggle_codex,
+        toggle_antigravity,
+    })
+}
+
+pub fn sync_tray(app: &AppHandle, handles: &TrayHandles, snapshot: &AppSnapshot) {
+    let _ = handles
+        .always_visible
+        .set_checked(snapshot.settings.always_visible);
+    let _ = handles
+        .autostart
+        .set_checked(snapshot.settings.autostart_enabled);
+    let _ = handles
+        .notifications
+        .set_checked(snapshot.settings.notifications_enabled);
+    let _ = handles
+        .toggle_claude
+        .set_checked(snapshot.settings.providers.claude);
+    let _ = handles
+        .toggle_codex
+        .set_checked(snapshot.settings.providers.codex);
+    let _ = handles
+        .toggle_antigravity
+        .set_checked(snapshot.settings.providers.antigravity);
+
+    if let Some(tray) = app.tray_by_id("tokenbar-tray") {
+        let rgba = render_tray_icon(
+            provider_critical(snapshot, ProviderId::Claude),
+            provider_critical(snapshot, ProviderId::Codex),
+            provider_critical(snapshot, ProviderId::Antigravity),
+        );
+        let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);
+        let _ = tray.set_icon(Some(icon));
+        let _ = tray.set_tooltip(Some(format_tooltip(snapshot)));
+    }
+}
