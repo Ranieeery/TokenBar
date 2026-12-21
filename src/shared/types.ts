@@ -3,6 +3,12 @@ export type ProviderStatus = "ok" | "awaiting_data" | "not_configured" | "error"
 export type TaskbarPosition = "left" | "right";
 export type MonitorMode = "primary" | "secondary" | "all";
 export type BarWindowMode = "auto" | "five_hour" | "seven_day";
+export type ThemeKind = "dark" | "light";
+
+export interface SystemTheme {
+  app: ThemeKind;
+  taskbar: ThemeKind;
+}
 
 export interface UsageWindow {
   id: string;
@@ -94,6 +100,7 @@ export interface AppSnapshot {
   claude_integration: ClaudeIntegrationStatus;
   opencode_configured: boolean;
   monitors: MonitorInfo[];
+  theme: SystemTheme;
   is_floating: boolean;
   refreshing: boolean;
 }

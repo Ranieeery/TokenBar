@@ -16,6 +16,7 @@ import type {
   MonitorMode,
   ProviderSnapshot,
   SettingsPatch,
+  SystemTheme,
   TaskbarPosition,
   UsageWindow,
 } from "../shared/types";
@@ -25,10 +26,11 @@ const root = document.getElementById("panel-root")!;
 const ICON_REFRESH = `<svg class="icon-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.46-3.54"/><path d="M13 2.5v2.75h-2.75"/></svg>`;
 const ICON_BACK = `<svg class="icon-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.5 5 8l4.5 4.5"/></svg>`;
 const ICON_PIN = `<svg class="icon-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 2.6 13.4 6.2 11.9 7.7 9.9 7.1 7.1 9.9 7.7 11.9 6.2 13.4 4.1 11.3 2 14l2.7-2.1L2.6 9.8 4.1 8.3 6.1 8.9 8.9 6.1 8.3 4.1z"/></svg>`;
-const ICON_SETTINGS = `<svg class="icon-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.9v1.5M8 12.6v1.5M1.9 8h1.5M12.6 8h1.5M3.7 3.7l1.05 1.05M11.25 11.25l1.05 1.05M12.3 3.7l-1.05 1.05M4.75 11.25 3.7 12.3"/></svg>`;
+const ICON_SETTINGS = `<svg class="icon-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><path d="M6.7 2.2h2.6l.4 1.5c.4.15.77.36 1.1.63l1.5-.42 1.3 2.25-1.1 1.09c.05.24.08.49.08.75s-.03.51-.08.75l1.1 1.09-1.3 2.25-1.5-.42c-.33.27-.7.48-1.1.63l-.4 1.5H6.7l-.4-1.5a4.8 4.8 0 0 1-1.1-.63l-1.5.42-1.3-2.25 1.1-1.09A4.6 4.6 0 0 1 3.42 8c0-.26.03-.51.08-.75L2.4 6.16l1.3-2.25 1.5.42c.33-.27.7-.48 1.1-.63l.4-1.5Z"/></svg>`;
 
 let snapshot: AppSnapshot | null = null;
 let activeView: "usage" | "settings" = "usage";
+let lastRenderedView: "usage" | "settings" = "usage";
 let panelOrigin = "bottom-right";
 let isOpen = true;
 let banner: { text: string; kind: "ok" | "err" } | null = null;
@@ -380,6 +382,17 @@ function renderSettingsView(snap: AppSnapshot): string {
 }
 
 function render(): void {
+  const sameView = lastRenderedView === activeView;
+  const prevScroll = sameView
+    ? (root.querySelector<HTMLElement>(".panel-scroll")?.scrollTop ?? 0)
+    : 0;
+  const prevKeyDraft = sameView
+    ? (root.querySelector<HTMLInputElement>("#opencode-key-input")?.value ?? "")
+    : "";
+  const activeElId = sameView
+    ? ((document.activeElement as HTMLElement | null)?.id ?? null)
+    : null;
+
   const nowUnix = Math.floor(Date.now() / 1000);
   const refreshing = snapshot?.refreshing ?? false;
   const barMode = snapshot?.settings.bar_window_mode ?? "auto";
@@ -452,6 +465,22 @@ function render(): void {
   `;
 
   bindEvents();
+  lastRenderedView = activeView;
+
+  if (sameView) {
+    const scrollEl = root.querySelector<HTMLElement>(".panel-scroll");
+    if (scrollEl && prevScroll > 0) {
+      scrollEl.scrollTop = prevScroll;
+    }
+    if (prevKeyDraft) {
+      const keyInput = root.querySelector<HTMLInputElement>("#opencode-key-input");
+      if (keyInput) keyInput.value = prevKeyDraft;
+    }
+    if (activeElId === "opencode-key-input" || activeElId === "offset-input") {
+      const el = root.querySelector<HTMLInputElement>(`#${activeElId}`);
+      el?.focus({ preventScroll: true });
+    }
+  }
 }
 
 async function applySettings(patch: SettingsPatch): Promise<void> {
@@ -628,9 +657,14 @@ function bindEvents(): void {
   });
 }
 
+function applyTheme(theme: SystemTheme): void {
+  document.documentElement.dataset.theme = theme.app;
+}
+
 async function boot(): Promise<void> {
   try {
     snapshot = await invoke<AppSnapshot>("get_snapshot");
+    applyTheme(snapshot.theme);
   } catch (err) {
     console.error("Failed to fetch initial snapshot:", err);
   }
@@ -638,7 +672,12 @@ async function boot(): Promise<void> {
 
   await listen<AppSnapshot>("tokenbar://snapshot", (event) => {
     snapshot = event.payload;
+    applyTheme(event.payload.theme);
     render();
+  });
+
+  await listen<SystemTheme>("tokenbar://theme", (event) => {
+    applyTheme(event.payload);
   });
 
   await listen<string>("tokenbar://panel-open", (event) => {
@@ -663,14 +702,10 @@ async function boot(): Promise<void> {
     }
   });
 
-  // Live 1s countdown tick (preserves scroll position)
+  // Live 1s countdown tick (render preserves scroll position automatically)
   window.setInterval(() => {
     if (document.visibilityState === "visible" && activeView === "usage" && snapshot) {
-      const scrollEl = root.querySelector(".panel-scroll");
-      const scrollTop = scrollEl ? scrollEl.scrollTop : 0;
       render();
-      const nextScroll = root.querySelector(".panel-scroll");
-      if (nextScroll) nextScroll.scrollTop = scrollTop;
     }
   }, 1000);
 }

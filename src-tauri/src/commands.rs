@@ -5,7 +5,7 @@ use crate::config::{
 };
 use crate::models::{
     AppSettings, AppSnapshot, ClaudeIntegrationStatus, ProviderId, ProviderSnapshot,
-    ProviderStatus, SettingsPatch,
+    ProviderStatus, SettingsPatch, SystemTheme,
 };
 use crate::providers::antigravity::{find_agy_exe, poll_agy_usage};
 use crate::providers::claude::{
@@ -20,8 +20,8 @@ use crate::providers::codex::{
 use crate::providers::{now_unix, refresh_snapshot_timers};
 use crate::tray::{sync_tray, TrayHandles};
 use crate::win32::{
-    ensure_panel_topmost_no_resize, enumerate_monitors, hide_panel as win32_hide_panel,
-    position_and_show_panel, PanelSource,
+    detect_system_theme, ensure_panel_topmost_no_resize, enumerate_monitors,
+    hide_panel as win32_hide_panel, position_and_show_panel, PanelSource,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +37,7 @@ pub struct AppState {
     pub codex_sessions_dir: PathBuf,
     pub settings: Arc<RwLock<AppSettings>>,
     pub floating_state: Arc<RwLock<bool>>,
+    pub theme_state: Arc<RwLock<SystemTheme>>,
     pub claude_snap: RwLock<ProviderSnapshot>,
     pub claude_plan: RwLock<Option<String>>,
     pub claude_conpty_busy: Arc<AtomicBool>,
@@ -97,6 +98,7 @@ impl AppState {
         refresh_snapshot_timers(&mut opc, now, false, settings.bar_window_mode);
 
         let opencode_configured = load_opencode_api_key(&self.data_dir).is_some();
+        let theme = self.theme_state.read().map(|t| *t).unwrap_or_default();
 
         AppSnapshot {
             providers: vec![cld, cdx, agy, opc],
@@ -104,6 +106,7 @@ impl AppState {
             claude_integration,
             opencode_configured,
             monitors: enumerate_monitors(),
+            theme,
             is_floating,
             refreshing,
         }
@@ -134,10 +137,20 @@ pub fn emit_and_sync(app: &AppHandle) -> AppSnapshot {
         if let Some(handles) = guard.as_ref() {
             sync_tray(app, handles, &snapshot);
         }
-    }
+    };
 
     let _ = app.emit("tokenbar://snapshot", &snapshot);
     snapshot
+}
+
+pub fn sync_tray_only(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let snapshot = state.build_snapshot();
+    if let Ok(guard) = state.tray.read() {
+        if let Some(handles) = guard.as_ref() {
+            sync_tray(app, handles, &snapshot);
+        }
+    };
 }
 
 pub fn current_settings(app: &AppHandle) -> AppSettings {
@@ -736,6 +749,7 @@ pub fn make_initial_state() -> AppState {
         codex_sessions_dir,
         settings: Arc::new(RwLock::new(settings)),
         floating_state: Arc::new(RwLock::new(false)),
+        theme_state: Arc::new(RwLock::new(detect_system_theme())),
         claude_snap: RwLock::new(claude_snap),
         claude_plan: RwLock::new(None),
         claude_conpty_busy: Arc::new(AtomicBool::new(false)),

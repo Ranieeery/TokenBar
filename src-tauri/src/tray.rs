@@ -1,4 +1,4 @@
-use crate::models::{AppSnapshot, BarWindowMode, SettingsPatch};
+use crate::models::{AppSnapshot, BarWindowMode, SettingsPatch, ThemeKind};
 use crate::win32::tray_icon::{render_tray_icon, TRAY_ICON_SIZE};
 use crate::win32::PanelSource;
 use tauri::image::Image;
@@ -176,7 +176,10 @@ pub fn build_tray(
         ],
     )?;
 
-    let rgba = render_tray_icon(&enabled_bar_values(initial));
+    let rgba = render_tray_icon(
+        &enabled_bar_values(initial),
+        initial.theme.taskbar == ThemeKind::Light,
+    );
     let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);
 
     let _tray = TrayIconBuilder::with_id("tokenbar-tray")
@@ -376,7 +379,10 @@ pub fn sync_tray(app: &AppHandle, handles: &TrayHandles, snapshot: &AppSnapshot)
         .set_checked(snapshot.settings.providers.opencode);
 
     if let Some(tray) = app.tray_by_id("tokenbar-tray") {
-        let rgba = render_tray_icon(&enabled_bar_values(snapshot));
+        let rgba = render_tray_icon(
+            &enabled_bar_values(snapshot),
+            snapshot.theme.taskbar == ThemeKind::Light,
+        );
         let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);
         let _ = tray.set_icon(Some(icon));
         let _ = tray.set_tooltip(Some(format_tooltip(snapshot)));

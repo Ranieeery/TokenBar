@@ -150,3 +150,19 @@
     transition-duration: 0ms;
   }
 }
+
+:root[data-theme="light"] .bar-strip.floating {
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 var(--stroke-top-highlight);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="light"] .bar-strip.floating:hover {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: rgba(0, 0, 0, 0.14);
+    box-shadow:
+      0 6px 20px rgba(0, 0, 0, 0.2),
+      inset 0 1px 0 var(--stroke-top-highlight);
+  }
+}

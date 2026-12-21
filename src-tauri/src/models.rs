@@ -130,6 +130,20 @@ pub enum BarWindowMode {
     SevenDay,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeKind {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SystemTheme {
+    pub app: ThemeKind,
+    pub taskbar: ThemeKind,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderToggles {
     pub claude: bool,
@@ -224,6 +238,7 @@ pub struct AppSnapshot {
     pub claude_integration: ClaudeIntegrationStatus,
     pub opencode_configured: bool,
     pub monitors: Vec<MonitorInfo>,
+    pub theme: SystemTheme,
     pub is_floating: bool,
     pub refreshing: bool,
 }

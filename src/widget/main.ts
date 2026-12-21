@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { escapeHtml, formatPercent, formatRelativeAge, getLevel } from "../shared/format";
-import type { AppSnapshot, ProviderSnapshot } from "../shared/types";
+import type { AppSnapshot, ProviderSnapshot, SystemTheme } from "../shared/types";
 
 const root = document.getElementById("widget-root")!;
 const currentWindow = getCurrentWindow();
@@ -87,10 +87,15 @@ function bindClick(): void {
   });
 }
 
+function applyTheme(theme: SystemTheme): void {
+  document.documentElement.dataset.theme = theme.taskbar;
+}
+
 async function boot(): Promise<void> {
   try {
     snapshot = await invoke<AppSnapshot>("get_snapshot");
     floating = snapshot.is_floating;
+    applyTheme(snapshot.theme);
   } catch (err) {
     console.error("Failed to fetch snapshot:", err);
   }
@@ -99,7 +104,12 @@ async function boot(): Promise<void> {
   await listen<AppSnapshot>("tokenbar://snapshot", (event) => {
     snapshot = event.payload;
     floating = event.payload.is_floating;
+    applyTheme(event.payload.theme);
     render();
+  });
+
+  await listen<SystemTheme>("tokenbar://theme", (event) => {
+    applyTheme(event.payload);
   });
 
   await listen<boolean>("tokenbar://floating", (event) => {

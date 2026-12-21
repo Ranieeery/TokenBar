@@ -38,6 +38,39 @@
   --focus-ring: rgba(255, 255, 255, 0.85);
 }
 
+:root[data-theme="light"] {
+  --accent: #0067c0;
+  --accent-hover: #005fb8;
+  --accent-active: #00539e;
+  --accent-ink: #ffffff;
+  --accent-subtle: rgba(0, 103, 192, 0.10);
+  --accent-stroke: rgba(0, 103, 192, 0.28);
+
+  --surface-flyout: rgba(249, 249, 249, 0.78);
+  --surface-footer: rgba(238, 238, 238, 0.68);
+  --surface-pill: rgba(249, 249, 249, 0.92);
+  --surface-control: rgba(255, 255, 255, 0.72);
+  --surface-control-hover: rgba(255, 255, 255, 0.92);
+  --surface-control-active: rgba(0, 0, 0, 0.04);
+
+  --divider: rgba(0, 0, 0, 0.08);
+  --stroke-window: rgba(0, 0, 0, 0.10);
+  --stroke-control: rgba(0, 0, 0, 0.12);
+  --stroke-top-highlight: rgba(255, 255, 255, 0.90);
+  --track-bg: rgba(0, 0, 0, 0.12);
+
+  --text-primary: rgba(0, 0, 0, 0.895);
+  --text-secondary: rgba(0, 0, 0, 0.62);
+  --text-tertiary: rgba(0, 0, 0, 0.48);
+
+  --status-ok: #0f7b4d;
+  --status-warn: #b4690e;
+  --status-crit: #c42b1c;
+  --status-muted: rgba(0, 0, 0, 0.32);
+
+  --focus-ring: rgba(0, 0, 0, 0.82);
+}
+
 *,
 *::before,
 *::after {

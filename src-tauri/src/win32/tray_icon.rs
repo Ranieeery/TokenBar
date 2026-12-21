@@ -1,11 +1,20 @@
 pub const TRAY_ICON_SIZE: usize = 32;
 
-fn color_for_percent(pct: Option<f64>) -> [u8; 3] {
-    match pct {
-        None => [96, 96, 108],                   // muted gray
-        Some(v) if v <= 20.0 => [255, 107, 107], // coral red #FF6B6B
-        Some(v) if v <= 45.0 => [242, 184, 75],  // warm amber #F2B84B
-        Some(_) => [76, 195, 138],               // calm emerald #4CC38A
+fn color_for_percent(pct: Option<f64>, light_taskbar: bool) -> [u8; 3] {
+    if light_taskbar {
+        match pct {
+            None => [148, 148, 158],
+            Some(v) if v <= 20.0 => [196, 43, 28], // #C42B1C
+            Some(v) if v <= 45.0 => [197, 123, 0], // #C57B00
+            Some(_) => [15, 123, 77],              // #0F7B4D
+        }
+    } else {
+        match pct {
+            None => [96, 96, 108],                   // muted gray
+            Some(v) if v <= 20.0 => [255, 107, 107], // coral red #FF6B6B
+            Some(v) if v <= 45.0 => [242, 184, 75],  // warm amber #F2B84B
+            Some(_) => [76, 195, 138],               // calm emerald #4CC38A
+        }
     }
 }
 
@@ -48,7 +57,7 @@ fn bar_layout(count: usize) -> (f32, Vec<f32>) {
     }
 }
 
-pub fn render_tray_icon(values: &[Option<f64>]) -> Vec<u8> {
+pub fn render_tray_icon(values: &[Option<f64>], light_taskbar: bool) -> Vec<u8> {
     let s = TRAY_ICON_SIZE;
     let sf = s as f32;
     let mut rgba = vec![0u8; s * s * 4];
@@ -62,9 +71,11 @@ pub fn render_tray_icon(values: &[Option<f64>]) -> Vec<u8> {
         values
     };
 
-    let bg = [28u8, 28, 32];
-    let border = [76u8, 76, 86];
-    let track = [48u8, 48, 56];
+    let (bg, border, track) = if light_taskbar {
+        ([246u8, 246, 248], [196u8, 196, 204], [218u8, 218, 224])
+    } else {
+        ([28u8, 28, 32], [76u8, 76, 86], [48u8, 48, 56])
+    };
 
     let (bar_w, centers) = bar_layout(slice.len());
     let bar_h = 20.0_f32;
@@ -113,7 +124,7 @@ pub fn render_tray_icon(values: &[Option<f64>]) -> Vec<u8> {
                     );
                     let f_mask = clamp01(0.5 - fd) * t_mask;
                     if f_mask > 0.0 {
-                        blend(&mut rgba, idx, color_for_percent(pct), f_mask * mask);
+                        blend(&mut rgba, idx, color_for_percent(pct, light_taskbar), f_mask * mask);
                     }
                 }
             }
@@ -128,13 +139,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_expected_rgba_buffer_for_3_and_4_bars() {
-        let buf3 = render_tray_icon(&[Some(85.0), Some(30.0), Some(10.0)]);
-        assert_eq!(buf3.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
-        assert!(buf3.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
+    fn renders_expected_rgba_buffer_for_dark_and_light_modes() {
+        let buf3_dark = render_tray_icon(&[Some(85.0), Some(30.0), Some(10.0)], false);
+        assert_eq!(buf3_dark.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
+        assert!(buf3_dark.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
 
-        let buf4 = render_tray_icon(&[Some(90.0), Some(60.0), Some(35.0), Some(12.0)]);
-        assert_eq!(buf4.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
-        assert!(buf4.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
+        let buf4_light = render_tray_icon(&[Some(90.0), Some(60.0), Some(35.0), Some(12.0)], true);
+        assert_eq!(buf4_light.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
+        assert!(buf4_light.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
+        // Center pixel of plate should be brighter in light mode than dark mode
+        let corner_idx = (4 * TRAY_ICON_SIZE + 4) * 4;
+        assert!(buf4_light[corner_idx] > buf3_dark[corner_idx]);
     }
 }

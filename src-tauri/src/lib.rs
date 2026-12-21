@@ -268,7 +268,8 @@ pub fn run() {
 
             let settings_arc = handle.state::<AppState>().settings.clone();
             let floating_arc = handle.state::<AppState>().floating_state.clone();
-            spawn_positioner_thread(handle.clone(), settings_arc, floating_arc);
+            let theme_arc = handle.state::<AppState>().theme_state.clone();
+            spawn_positioner_thread(handle.clone(), settings_arc, floating_arc, theme_arc);
             spawn_claude_watcher(handle.clone());
             spawn_codex_watcher(handle.clone());
             spawn_background_pollers(handle.clone());

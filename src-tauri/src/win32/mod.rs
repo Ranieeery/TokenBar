@@ -1,6 +1,6 @@
 pub mod tray_icon;
 
-use crate::models::{AppSettings, MonitorInfo, MonitorMode, TaskbarPosition};
+use crate::models::{AppSettings, MonitorInfo, MonitorMode, SystemTheme, TaskbarPosition, ThemeKind};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -40,6 +40,10 @@ mod platform {
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFOEXW,
         MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_DWORD, REG_VALUE_TYPE,
     };
     use windows::Win32::System::Threading::{
         GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -137,6 +141,75 @@ mod platform {
         }
     }
 
+    fn read_personalize_dword(key: HKEY, value_name: &str) -> Option<u32> {
+        let name_w: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut val_type = REG_VALUE_TYPE(0);
+        let mut data: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let ok = unsafe {
+            RegQueryValueExW(
+                key,
+                windows::core::PCWSTR(name_w.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(&mut data as *mut u32 as *mut u8),
+                Some(&mut size),
+            )
+            .is_ok()
+        };
+        if ok && val_type == REG_DWORD {
+            Some(data)
+        } else {
+            None
+        }
+    }
+
+    pub fn detect_system_theme() -> SystemTheme {
+        let mut theme = SystemTheme::default();
+        let sub_w: Vec<u16> =
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+        let mut hkey = HKEY::default();
+        if unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                windows::core::PCWSTR(sub_w.as_ptr()),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+            .is_ok()
+        } {
+            if let Some(v) = read_personalize_dword(hkey, "AppsUseLightTheme") {
+                theme.app = if v == 1 { ThemeKind::Light } else { ThemeKind::Dark };
+            }
+            if let Some(v) = read_personalize_dword(hkey, "SystemUsesLightTheme") {
+                theme.taskbar = if v == 1 { ThemeKind::Light } else { ThemeKind::Dark };
+            }
+            unsafe {
+                let _ = RegCloseKey(hkey);
+            }
+        }
+        theme
+    }
+
+    pub fn apply_panel_theme_hwnd(window: &tauri::WebviewWindow, theme: ThemeKind) {
+        let Some(hwnd) = raw_hwnd_to_win(window) else {
+            return;
+        };
+        unsafe {
+            let dark = BOOL(if theme == ThemeKind::Dark { 1 } else { 0 });
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &dark as *const _ as *const c_void,
+                std::mem::size_of_val(&dark) as u32,
+            );
+        }
+    }
+
     pub fn configure_panel_hwnd(window: &tauri::WebviewWindow) {
         let Some(hwnd) = raw_hwnd_to_win(window) else {
             return;
@@ -152,14 +225,6 @@ mod platform {
                 DWMWA_WINDOW_CORNER_PREFERENCE,
                 &corner as *const _ as *const c_void,
                 std::mem::size_of_val(&corner) as u32,
-            );
-
-            let dark = BOOL(1);
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                &dark as *const _ as *const c_void,
-                std::mem::size_of_val(&dark) as u32,
             );
 
             let backdrop = DWMSBT_TRANSIENTWINDOW;
@@ -178,6 +243,7 @@ mod platform {
             };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
         }
+        apply_panel_theme_hwnd(window, detect_system_theme().app);
     }
 
     #[derive(Clone)]
@@ -609,12 +675,15 @@ mod platform {
         app: AppHandle,
         settings_provider: Arc<RwLock<AppSettings>>,
         floating_state: Arc<RwLock<bool>>,
+        theme_state: Arc<RwLock<SystemTheme>>,
     ) {
         std::thread::spawn(move || {
             let own_pid = unsafe { GetCurrentProcessId() };
             let mut primary_track = WindowTracking::default();
             let mut secondary_track = WindowTracking::default();
             let mut last_floating = false;
+            let mut last_theme = detect_system_theme();
+            let mut last_theme_check = Instant::now();
 
             // Configure initial windows
             if let Some(w) = app.get_webview_window("widget") {
@@ -643,6 +712,23 @@ mod platform {
                 }
                 pump_thread_messages();
                 let _motion_fired = MOTION_DIRTY.swap(false, Ordering::AcqRel);
+
+                // Poll Windows Light/Dark theme once per second for live switching
+                if last_theme_check.elapsed() >= Duration::from_secs(1) {
+                    last_theme_check = Instant::now();
+                    let next_theme = detect_system_theme();
+                    if next_theme != last_theme {
+                        last_theme = next_theme;
+                        if let Ok(mut tg) = theme_state.write() {
+                            *tg = next_theme;
+                        }
+                        if let Some(p) = app.get_webview_window("panel") {
+                            apply_panel_theme_hwnd(&p, next_theme.app);
+                        }
+                        let _ = app.emit("tokenbar://theme", next_theme);
+                        crate::commands::sync_tray_only(&app);
+                    }
+                }
 
                 // Re-hook if explorer.exe restarted or initial hook wasn't available
                 if last_hook_check.elapsed() >= Duration::from_secs(2) {
@@ -1026,10 +1112,15 @@ mod platform {
         Vec::new()
     }
 
+    pub fn detect_system_theme() -> SystemTheme {
+        SystemTheme::default()
+    }
+
     pub fn spawn_positioner_thread(
         _app: AppHandle,
         _settings_provider: Arc<RwLock<AppSettings>>,
         _floating_state: Arc<RwLock<bool>>,
+        _theme_state: Arc<RwLock<SystemTheme>>,
     ) {
     }
 
@@ -1057,6 +1148,7 @@ mod platform {
 }
 
 pub use platform::{
-    configure_panel_hwnd, configure_widget_hwnd, ensure_panel_topmost_no_resize,
-    enumerate_monitors, hide_panel, position_and_show_panel, spawn_positioner_thread,
+    configure_panel_hwnd, configure_widget_hwnd, detect_system_theme,
+    ensure_panel_topmost_no_resize, enumerate_monitors, hide_panel, position_and_show_panel,
+    spawn_positioner_thread,
 };
