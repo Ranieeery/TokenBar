@@ -3,6 +3,18 @@ use crate::i18n::{format_low_alert, format_reset_alert};
 use crate::models::{AppSettings, ProviderSnapshot, ProviderStatus, ResolvedLocale, UsageWindow};
 use std::path::Path;
 
+/// Providers report the same reset a few seconds apart between polls (Codex does), and the Claude
+/// fallback only knows it to the minute. The shortest window is 5 h, so this cannot merge cycles.
+const RESET_TOLERANCE_SECONDS: i64 = 600;
+
+/// An unknown reset time counts as the same cycle: a real reset is caught by the quota recovering.
+fn is_same_cycle(a: Option<i64>, b: Option<i64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() <= RESET_TOLERANCE_SECONDS,
+        _ => true,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PendingAlert {
     pub title: String,
@@ -75,12 +87,27 @@ impl AlertTracker {
                     return;
                 }
 
-                // Clear older cycle keys for this window id if resets_at changed
+                // Drop this window's keys from older cycles
+                let mut already_notified = false;
+                let mut learned_reset = false;
                 let before = self.state.notified_low_keys.len();
-                self.state
-                    .notified_low_keys
-                    .retain(|k| !k.starts_with(&prefix) || k == &low_key);
-                if self.state.notified_low_keys.len() != before {
+                self.state.notified_low_keys.retain(|k| {
+                    let Some(stored) = k.strip_prefix(&prefix) else {
+                        return true;
+                    };
+                    let stored = stored.parse::<i64>().ok().filter(|t| *t != 0);
+                    if !is_same_cycle(stored, window.resets_at_unix) {
+                        return false;
+                    }
+                    already_notified = true;
+                    // Swap a key saved without a reset time for one that can expire
+                    learned_reset |= stored.is_none() && window.resets_at_unix.is_some();
+                    stored.is_some() || window.resets_at_unix.is_none()
+                });
+                if learned_reset {
+                    self.state.notified_low_keys.insert(low_key.clone());
+                }
+                if learned_reset || self.state.notified_low_keys.len() != before {
                     dirty = true;
                 }
 
@@ -88,7 +115,7 @@ impl AlertTracker {
                     // Arm recovery notification regardless of whether low alert already fired
                     let should_arm = match self.state.armed_reset_windows.get(&win_key) {
                         None => true,
-                        Some(prev) => prev.resets_at_unix != window.resets_at_unix,
+                        Some(prev) => !is_same_cycle(prev.resets_at_unix, window.resets_at_unix),
                     };
                     if should_arm {
                         self.state.armed_reset_windows.insert(
@@ -101,9 +128,7 @@ impl AlertTracker {
                         dirty = true;
                     }
 
-                    if settings.notifications_enabled
-                        && !self.state.notified_low_keys.contains(&low_key)
-                    {
+                    if settings.notifications_enabled && !already_notified {
                         self.state.notified_low_keys.insert(low_key);
                         dirty = true;
 
@@ -195,6 +220,26 @@ mod tests {
     }
 
     #[test]
+    fn reset_time_jitter_does_not_repeat_the_low_alert() {
+        let tmp = tempdir().unwrap();
+        let settings = AppSettings::default();
+        let mut tracker = AlertTracker::load(tmp.path());
+        let mut count = |reset: Option<i64>| {
+            tracker
+                .evaluate(&[make_snap(5.0, reset, false)], &settings, ResolvedLocale::En, tmp.path())
+                .len()
+        };
+
+        assert_eq!(count(None), 1);
+        // Same cycle: reset time learned later, jittering, or missing from one reading
+        for reset in [Some(1797902347), Some(1797902348), Some(1797902341), None, Some(1797902347)] {
+            assert_eq!(count(reset), 0, "{reset:?}");
+        }
+        // Next 5 h cycle
+        assert_eq!(count(Some(1797902347 + 18_000)), 1);
+    }
+
+    #[test]
     fn fires_one_reset_recovery_toast_after_exhaustion_and_persists() {
         let tmp = tempdir().unwrap();
         let settings = AppSettings::default();
@@ -224,8 +269,7 @@ mod tests {
     #[test]
     fn respects_notify_on_reset_toggle() {
         let tmp = tempdir().unwrap();
-        let mut settings = AppSettings::default();
-        settings.notify_on_reset = false;
+        let settings = AppSettings { notify_on_reset: false, ..Default::default() };
         let mut tracker = AlertTracker::load(tmp.path());
 
         let _ = tracker.evaluate(&[make_snap(5.0, Some(5000), false)], &settings, ResolvedLocale::En, tmp.path());
