@@ -131,7 +131,8 @@ fn spawn_background_pollers(app: tauri::AppHandle) {
         interval.tick().await;
         loop {
             interval.tick().await;
-            if current_settings(&app_cld).providers.claude {
+            let s = current_settings(&app_cld);
+            if s.providers.claude && s.claude_conpty_fallback {
                 poll_claude_conpty_fallback(&app_cld, false).await;
             }
         }

@@ -383,6 +383,16 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
             : `<button class="btn-accent" data-action="install-claude">${escapeHtml(t.claudeSetupBtn)}</button>`
         }
       </div>
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>${escapeHtml(t.claudeConptyLabel)}</strong>
+          <small>${escapeHtml(t.claudeConptySub)}</small>
+        </div>
+        <label class="win-switch">
+          <input type="checkbox" id="claude-conpty-toggle" ${st.claude_conpty_fallback ? "checked" : ""} />
+          <span class="win-switch-track"></span>
+        </label>
+      </div>
     </section>
 
     <section class="settings-group">
@@ -670,6 +680,11 @@ function bindEvents(): void {
   const notifyResetToggle = root.querySelector<HTMLInputElement>("#notify-reset-toggle");
   notifyResetToggle?.addEventListener("change", () => {
     void applySettings({ notify_on_reset: notifyResetToggle.checked });
+  });
+
+  const claudeConptyToggle = root.querySelector<HTMLInputElement>("#claude-conpty-toggle");
+  claudeConptyToggle?.addEventListener("change", () => {
+    void applySettings({ claude_conpty_fallback: claudeConptyToggle.checked });
   });
 
   const opencodeInput = root.querySelector<HTMLInputElement>("#opencode-key-input");

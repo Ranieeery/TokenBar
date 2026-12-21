@@ -240,8 +240,9 @@ impl Drop for BusyGuard {
 }
 
 pub async fn poll_claude_conpty_fallback(app: &AppHandle, force: bool) {
-    let enabled = current_settings(app).providers.claude;
-    if !enabled {
+    let settings = current_settings(app);
+    let enabled = settings.providers.claude;
+    if !enabled || !settings.claude_conpty_fallback {
         return;
     }
 
@@ -518,7 +519,7 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
     let state = app.state::<AppState>();
     let mut autostart_changed: Option<bool> = None;
 
-    let (prev_codex, prev_agy, prev_opc, next_settings) = {
+    let (prev_codex, prev_agy, prev_opc, prev_conpty, next_settings) = {
         let mut guard = state
             .settings
             .write()
@@ -526,6 +527,7 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         let prev_codex = guard.providers.codex;
         let prev_agy = guard.providers.antigravity;
         let prev_opc = guard.providers.opencode;
+        let prev_conpty = guard.claude_conpty_fallback;
 
         if let Some(p) = patch.providers {
             guard.providers = p;
@@ -561,9 +563,12 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         if let Some(lang) = patch.language {
             guard.language = lang;
         }
+        if let Some(cf) = patch.claude_conpty_fallback {
+            guard.claude_conpty_fallback = cf;
+        }
 
         let clone = guard.clone();
-        (prev_codex, prev_agy, prev_opc, clone)
+        (prev_codex, prev_agy, prev_opc, prev_conpty, clone)
     };
 
     if let Some(enable) = autostart_changed {
@@ -598,6 +603,12 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             poll_opencode_and_update(&handle).await;
+        });
+    }
+    if !prev_conpty && next_settings.claude_conpty_fallback && next_settings.providers.claude {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            poll_claude_conpty_fallback(&handle, false).await;
         });
     }
 

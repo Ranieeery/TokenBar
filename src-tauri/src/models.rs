@@ -205,6 +205,7 @@ pub struct AppSettings {
     pub notify_on_reset: bool,
     pub notification_threshold: f64,
     pub language: LanguagePreference,
+    pub claude_conpty_fallback: bool,
 }
 
 impl Default for AppSettings {
@@ -222,6 +223,7 @@ impl Default for AppSettings {
             notify_on_reset: true,
             notification_threshold: 15.0,
             language: LanguagePreference::Auto,
+            claude_conpty_fallback: false,
         }
     }
 }
@@ -238,6 +240,7 @@ pub struct SettingsPatch {
     pub notifications_enabled: Option<bool>,
     pub notify_on_reset: Option<bool>,
     pub language: Option<LanguagePreference>,
+    pub claude_conpty_fallback: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -50,6 +50,8 @@ export interface UiStrings {
   claudeNotConfigured: string;
   claudeSetupNote: string;
   claudeSetupBtn: string;
+  claudeConptyLabel: string;
+  claudeConptySub: string;
   reconfigure: string;
   restoreOriginal: string;
   claudeInstalledToast: string;
@@ -123,6 +125,8 @@ const EN: UiStrings = {
   claudeSetupNote:
     "Official <code>statusLine</code> integration. Creates an automatic backup of <code>settings.json</code> and preserves existing hooks.",
   claudeSetupBtn: "Set up Claude Code",
+  claudeConptyLabel: "CLI /usage fallback (opt-in)",
+  claudeConptySub: "Runs claude.exe invisibly to read /usage for Claude Desktop",
   reconfigure: "Reconfigure",
   restoreOriginal: "Restore original",
   claudeInstalledToast: "Claude Code configured! Backup saved in ~/.claude.",
@@ -198,6 +202,8 @@ const PT_BR: UiStrings = {
   claudeSetupNote:
     "Integração oficial via <code>statusLine</code>. Faz backup automático do <code>settings.json</code> e preserva seus hooks existentes.",
   claudeSetupBtn: "Configurar Claude Code",
+  claudeConptyLabel: "Fallback via CLI /usage (opcional)",
+  claudeConptySub: "Executa claude.exe invisível para ler /usage no Claude Desktop",
   reconfigure: "Reconfigurar",
   restoreOriginal: "Restaurar original",
   claudeInstalledToast: "Claude Code configurado! Backup salvo em ~/.claude.",
