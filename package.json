@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
-    "icons": "bun scripts/generate-icons.ts"
+    "icons": "bun scripts/generate-icons.ts",
+    "release": "bun scripts/release.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0"

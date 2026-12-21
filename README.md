@@ -69,6 +69,9 @@ bun run tauri dev
 
 # Gerar instalador release (NSIS)
 bun run tauri build
+
+# Gerar pacote completo de distribuição em release/ (setup + portable + SHA256SUMS.txt)
+bun run release
 ```
 
-> **Distribuição:** O app gera um único executável (`tokenbar.exe`) que atende tanto a UI quanto o modo `--claude-hook`. Se o executável mudar de lugar, basta abrir o TokenBar para atualizar automaticamente o caminho no `settings.json` (caso já esteja configurado).
+> **Distribuição:** `bun run release` gera um único executável portátil (`TokenBar_<versao>_x64-portable.exe`), o instalador (`TokenBar_<versao>_x64-setup.exe`) e `SHA256SUMS.txt` em `release/`. O mesmo binário atende tanto a UI quanto o modo `--claude-hook` — se o executável mudar de lugar, basta abrir o TokenBar para atualizar automaticamente o caminho no `settings.json` (caso já esteja configurado).
