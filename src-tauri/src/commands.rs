@@ -581,7 +581,12 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
     if let Some(enable) = autostart_changed {
         let autolaunch = app.autolaunch();
         let res = if enable {
-            autolaunch.enable()
+            if cfg!(debug_assertions) {
+                eprintln!("Ignorando autostart.enable() em build de debug.");
+                Ok(())
+            } else {
+                autolaunch.enable()
+            }
         } else {
             autolaunch.disable()
         };

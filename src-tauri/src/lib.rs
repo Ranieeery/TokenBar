@@ -19,13 +19,16 @@ use commands::{
     reload_claude_from_disk, reload_codex_from_sessions, set_opencode_api_key, toggle_panel,
     uninstall_claude_hook, update_settings, AppState,
 };
+#[cfg(not(debug_assertions))]
 use config::save_settings;
 use notify::{Event, RecursiveMode, Watcher};
 use providers::claude::STATUSLINE_FILENAME;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tauri::{Manager, WindowEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::MacosLauncher;
+#[cfg(not(debug_assertions))]
+use tauri_plugin_autostart::ManagerExt;
 use tray::build_tray;
 use win32::{configure_panel_hwnd, configure_widget_hwnd, hide_panel as win32_hide_panel, spawn_positioner_thread};
 
@@ -235,22 +238,25 @@ pub fn run() {
                 }
             }
 
-            // First-run autostart default (enabled by default in HKCU\...\Run)
+            // Autostart registration (release builds only) — keeps HKCU\...\Run pointing at the active binary
+            #[cfg(not(debug_assertions))]
             {
                 let st = handle.state::<AppState>();
-                let maybe_save = if let Ok(mut settings) = st.settings.write() {
-                    if !settings.autostart_initialized {
-                        if settings.autostart_enabled {
-                            let _ = handle.autolaunch().enable();
-                        }
+                let (should_enable, maybe_save) = if let Ok(mut settings) = st.settings.write() {
+                    let should_enable = settings.autostart_enabled;
+                    let save = if !settings.autostart_initialized {
                         settings.autostart_initialized = true;
                         Some(settings.clone())
                     } else {
                         None
-                    }
+                    };
+                    (should_enable, save)
                 } else {
-                    None
+                    (false, None)
                 };
+                if should_enable {
+                    let _ = handle.autolaunch().enable();
+                }
                 if let Some(s) = maybe_save {
                     let _ = save_settings(&st.data_dir, &s);
                 }
