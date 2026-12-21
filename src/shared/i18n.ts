@@ -72,6 +72,14 @@ export interface UiStrings {
   refreshError: (err: string) => string;
   lastReadTooltip: (time: string, age: string) => string;
   resetPrefix: (countdown: string) => string;
+  updateAvailable: (ver: string) => string;
+  downloadUpdate: string;
+  aboutSection: string;
+  checkUpdates: string;
+  checkingUpdates: string;
+  upToDate: string;
+  updateAvailableShort: (ver: string) => string;
+  updateCheckError: (err: string) => string;
 }
 
 const EN: UiStrings = {
@@ -149,6 +157,14 @@ const EN: UiStrings = {
   refreshError: (err) => `Failed to refresh: ${err}`,
   lastReadTooltip: (time, age) => `Last read at ${time} (${age})`,
   resetPrefix: (c) => `in ${c}`,
+  updateAvailable: (ver) => `Update available: v${ver}`,
+  downloadUpdate: "Download",
+  aboutSection: "About & updates",
+  checkUpdates: "Check for updates",
+  checkingUpdates: "Checking…",
+  upToDate: "Up to date",
+  updateAvailableShort: (ver) => `v${ver} available`,
+  updateCheckError: (err) => `Could not check: ${err}`,
 };
 
 const PT_BR: UiStrings = {
@@ -226,6 +242,14 @@ const PT_BR: UiStrings = {
   refreshError: (err) => `Erro ao atualizar: ${err}`,
   lastReadTooltip: (time, age) => `Última leitura às ${time} (${age})`,
   resetPrefix: (c) => `em ${c}`,
+  updateAvailable: (ver) => `Atualização disponível: v${ver}`,
+  downloadUpdate: "Baixar",
+  aboutSection: "Sobre e atualizações",
+  checkUpdates: "Verificar atualizações",
+  checkingUpdates: "Verificando…",
+  upToDate: "Atualizado",
+  updateAvailableShort: (ver) => `v${ver} disponível`,
+  updateCheckError: (err) => `Não foi possível verificar: ${err}`,
 };
 
 export function ui(locale: ResolvedLocale): UiStrings {

@@ -255,6 +255,31 @@ pub struct MonitorInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub release_url: Option<String>,
+    pub checked_at_unix: Option<i64>,
+    pub checking: bool,
+    pub error: Option<String>,
+}
+
+impl UpdateInfo {
+    pub fn initial(current_version: impl Into<String>) -> Self {
+        Self {
+            current_version: current_version.into(),
+            latest_version: None,
+            update_available: false,
+            release_url: None,
+            checked_at_unix: None,
+            checking: false,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSnapshot {
     pub providers: Vec<ProviderSnapshot>,
     pub settings: AppSettings,
@@ -265,4 +290,5 @@ pub struct AppSnapshot {
     pub locale: ResolvedLocale,
     pub is_floating: bool,
     pub refreshing: bool,
+    pub update: UpdateInfo,
 }

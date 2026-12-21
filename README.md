@@ -25,6 +25,7 @@ Zero OAuth token or cookie extraction — local and official paths only:
 - **Per-provider toggles** in the tray menu and `Settings` (hides the chip and pauses polling).
 - **Start with Windows** enabled by default (`HKCU\...\Run`).
 - **Toast alerts**: one-time alert at `≤ 15%` remaining and optional reset-recovery toast when an exhausted window resets.
+- **Lightweight update checks**: silently checks GitHub Releases on startup (and every 12 hours) plus a manual `Check for updates` button in `Settings` → `About & updates`, showing an in-app banner with a direct download link when a new version is available.
 
 ## Repository layout
 
@@ -45,6 +46,7 @@ tokenbar/
 │   │   ├── models.rs           # Shared Rust models
 │   │   ├── providers/          # Claude (+ ConPTY fallback), Codex, Antigravity, OpenCode Go
 │   │   ├── tray.rs             # System Tray menu & live sync
+│   │   ├── updater.rs          # Lightweight GitHub Releases update checker
 │   │   └── win32/              # Win32 overlay, 60fps Auto-Hide, theme, fullscreen, RGBA icon
 │   └── icons/                  # Generated PNG/ICO icons
 └── scripts/

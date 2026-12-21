@@ -223,6 +223,17 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
       : t.claudeConnected
     : t.claudeNotConfigured;
 
+  const upd = snap.update;
+  const updateStatusLine = upd.checking
+    ? t.checkingUpdates
+    : upd.update_available && upd.latest_version
+      ? t.updateAvailableShort(upd.latest_version)
+      : upd.error
+        ? t.updateCheckError(upd.error)
+        : upd.checked_at_unix !== null
+          ? t.upToDate
+          : "";
+
   return `
     <section class="settings-group">
       <div class="settings-heading">${escapeHtml(t.activeProviders)}</div>
@@ -416,6 +427,26 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
         }
       </div>
     </section>
+
+    <section class="settings-group">
+      <div class="settings-heading">${escapeHtml(t.aboutSection)}</div>
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>TokenBar v${escapeHtml(upd.current_version)}</strong>
+          ${updateStatusLine ? `<small>${escapeHtml(updateStatusLine)}</small>` : ""}
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn-standard" id="check-updates-btn" ${upd.checking ? "disabled" : ""}>
+          ${escapeHtml(upd.checking ? t.checkingUpdates : t.checkUpdates)}
+        </button>
+        ${
+          upd.update_available
+            ? `<button class="btn-accent" data-action="open-release">${escapeHtml(t.downloadUpdate)}</button>`
+            : ""
+        }
+      </div>
+    </section>
   `;
 }
 
@@ -479,6 +510,14 @@ function render(): void {
     ? `<div class="toast-banner${banner.kind === "ok" ? " ok" : ""}">${escapeHtml(banner.text)}</div>`
     : "";
 
+  const updateBannerHtml =
+    snapshot?.update.update_available && snapshot.update.latest_version
+      ? `<div class="update-banner">
+          <span class="update-banner-text">${escapeHtml(t.updateAvailable(snapshot.update.latest_version))}</span>
+          <button class="btn-accent btn-sm" data-action="open-release">${escapeHtml(t.downloadUpdate)}</button>
+        </div>`
+      : "";
+
   const footerHtml = `
     <footer class="panel-footer">
       <div class="seg-control" title="${escapeHtml(t.barModeTip)}">
@@ -504,6 +543,7 @@ function render(): void {
         ${bodyContent}
       </main>
       ${bannerHtml}
+      ${updateBannerHtml}
       ${footerHtml}
     </div>
   `;
@@ -708,6 +748,21 @@ function bindEvents(): void {
     } catch (err) {
       showBanner(String(err), "err");
     }
+  });
+
+  root.querySelector<HTMLButtonElement>("#check-updates-btn")?.addEventListener("click", async () => {
+    try {
+      snapshot = await invoke<AppSnapshot>("check_for_updates");
+      render();
+    } catch (err) {
+      showBanner(ui(currentLocale()).updateCheckError(String(err)), "err");
+    }
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('[data-action="open-release"]').forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void invoke("open_release_page", { url: snapshot?.update.release_url ?? null });
+    });
   });
 }
 

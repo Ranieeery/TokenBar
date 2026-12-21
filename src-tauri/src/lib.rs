@@ -6,16 +6,18 @@ mod i18n;
 mod models;
 mod providers;
 mod tray;
+mod updater;
 mod win32;
 
 pub use hook_cli::run_claude_hook_cli;
 
 use commands::{
-    clear_opencode_api_key, current_settings, emit_and_sync, get_snapshot, hide_panel,
-    init_defaults_and_data_dir, install_claude_hook, make_initial_state, poll_agy_and_update,
-    poll_claude_conpty_fallback, poll_claude_plan_and_update, poll_codex_rpc_and_update,
-    poll_opencode_and_update, refresh_now, reload_claude_from_disk, reload_codex_from_sessions,
-    set_opencode_api_key, toggle_panel, uninstall_claude_hook, update_settings, AppState,
+    check_for_updates, check_for_updates_internal, clear_opencode_api_key, current_settings,
+    emit_and_sync, get_snapshot, hide_panel, init_defaults_and_data_dir, install_claude_hook,
+    make_initial_state, open_release_page, poll_agy_and_update, poll_claude_conpty_fallback,
+    poll_claude_plan_and_update, poll_codex_rpc_and_update, poll_opencode_and_update, refresh_now,
+    reload_claude_from_disk, reload_codex_from_sessions, set_opencode_api_key, toggle_panel,
+    uninstall_claude_hook, update_settings, AppState,
 };
 use config::save_settings;
 use notify::{Event, RecursiveMode, Watcher};
@@ -176,6 +178,19 @@ fn spawn_background_pollers(app: tauri::AppHandle) {
             }
         }
     });
+
+    // Silent GitHub Releases update check 5s after startup, then every 12h
+    let app_upd = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let _ = check_for_updates_internal(&app_upd, false).await;
+        let mut interval = tokio::time::interval(Duration::from_secs(12 * 3600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let _ = check_for_updates_internal(&app_upd, false).await;
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -198,7 +213,9 @@ pub fn run() {
             install_claude_hook,
             uninstall_claude_hook,
             set_opencode_api_key,
-            clear_opencode_api_key
+            clear_opencode_api_key,
+            check_for_updates,
+            open_release_page
         ])
         .setup(|app| {
             let handle = app.handle().clone();

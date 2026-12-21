@@ -6,7 +6,7 @@ use crate::config::{
 use crate::i18n;
 use crate::models::{
     AppSettings, AppSnapshot, ClaudeIntegrationStatus, ProviderId, ProviderSnapshot,
-    ProviderStatus, SettingsPatch, SystemTheme,
+    ProviderStatus, SettingsPatch, SystemTheme, UpdateInfo,
 };
 use crate::providers::antigravity::{find_agy_exe, poll_agy_usage};
 use crate::providers::claude::{
@@ -48,6 +48,7 @@ pub struct AppState {
     pub claude_integration: RwLock<ClaudeIntegrationStatus>,
     pub alerts: RwLock<AlertTracker>,
     pub refreshing: RwLock<bool>,
+    pub update_info: RwLock<UpdateInfo>,
     pub panel_last_opened: RwLock<Option<Instant>>,
     pub tray: RwLock<Option<TrayHandles>>,
 }
@@ -101,6 +102,11 @@ impl AppState {
         let opencode_configured = load_opencode_api_key(&self.data_dir).is_some();
         let theme = self.theme_state.read().map(|t| *t).unwrap_or_default();
         let locale = i18n::resolve_locale(settings.language);
+        let update = self
+            .update_info
+            .read()
+            .map(|u| u.clone())
+            .unwrap_or_else(|_| UpdateInfo::initial(crate::updater::CURRENT_VERSION));
 
         AppSnapshot {
             providers: vec![cld, cdx, agy, opc],
@@ -112,6 +118,7 @@ impl AppState {
             locale,
             is_floating,
             refreshing,
+            update,
         }
     }
 }
@@ -615,6 +622,38 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
     Ok(emit_and_sync(app))
 }
 
+pub async fn check_for_updates_internal(app: &AppHandle, manual: bool) -> AppSnapshot {
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut g) = state.update_info.write() {
+            g.checking = true;
+            g.error = None;
+        };
+    }
+    if manual {
+        let _ = emit_and_sync(app);
+    }
+
+    let result = crate::updater::check_latest_release(now_unix()).await;
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut g) = state.update_info.write() {
+            match result {
+                Ok(info) => {
+                    *g = info;
+                }
+                Err(err) => {
+                    g.checking = false;
+                    g.checked_at_unix = Some(now_unix());
+                    g.error = if manual { Some(err) } else { None };
+                }
+            }
+        };
+    }
+
+    emit_and_sync(app)
+}
+
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, AppState>) -> AppSnapshot {
     state.build_snapshot()
@@ -716,6 +755,16 @@ pub fn clear_opencode_api_key(app: AppHandle) -> Result<AppSnapshot, String> {
     Ok(emit_and_sync(&app))
 }
 
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> AppSnapshot {
+    check_for_updates_internal(&app, true).await
+}
+
+#[tauri::command]
+pub fn open_release_page(url: Option<String>) -> Result<(), String> {
+    crate::updater::open_github_release_url(url.as_deref())
+}
+
 pub fn make_initial_state() -> AppState {
     let data_dir = resolve_data_dir();
     let claude_dir = resolve_claude_dir();
@@ -781,6 +830,7 @@ pub fn make_initial_state() -> AppState {
         claude_integration: RwLock::new(claude_integration),
         alerts: RwLock::new(alerts),
         refreshing: RwLock::new(false),
+        update_info: RwLock::new(UpdateInfo::initial(crate::updater::CURRENT_VERSION)),
         panel_last_opened: RwLock::new(None),
         tray: RwLock::new(None),
     }

@@ -100,6 +100,16 @@ export interface MonitorInfo {
   height: number;
 }
 
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  release_url: string | null;
+  checked_at_unix: number | null;
+  checking: boolean;
+  error: string | null;
+}
+
 export interface AppSnapshot {
   providers: ProviderSnapshot[];
   settings: AppSettings;
@@ -110,4 +120,5 @@ export interface AppSnapshot {
   locale: ResolvedLocale;
   is_floating: boolean;
   refreshing: boolean;
+  update: UpdateInfo;
 }
