@@ -1,7 +1,9 @@
+use crate::i18n::msg;
 use crate::alerts::AlertTracker;
 use crate::config::{
     clear_opencode_api_key as clear_opencode_key_file, load_opencode_api_key, resolve_claude_dir,
     resolve_codex_sessions_dir, resolve_data_dir, save_opencode_api_key, save_settings,
+    migrate_opencode_api_key,
 };
 use crate::i18n;
 use crate::models::{
@@ -13,7 +15,7 @@ use crate::providers::claude::{
     detect_integration, find_claude_exe, install_integration, poll_claude_plan,
     read_cached_statusline, uninstall_integration,
 };
-use crate::providers::claude_conpty::poll_claude_via_conpty;
+use crate::providers::claude_usage::{poll_claude_usage, ClaudeUsageError};
 use crate::providers::opencode::poll_opencode_go;
 use crate::providers::codex::{
     find_codex_exe, poll_codex_app_server, read_latest_rollout_snapshot,
@@ -41,7 +43,7 @@ pub struct AppState {
     pub theme_state: Arc<RwLock<SystemTheme>>,
     pub claude_snap: RwLock<ProviderSnapshot>,
     pub claude_plan: RwLock<Option<String>>,
-    pub claude_conpty_busy: Arc<AtomicBool>,
+    pub claude_usage_busy: Arc<AtomicBool>,
     pub codex_snap: RwLock<ProviderSnapshot>,
     pub agy_snap: RwLock<ProviderSnapshot>,
     pub opencode_snap: RwLock<ProviderSnapshot>,
@@ -94,14 +96,15 @@ impl AppState {
         agy.enabled = settings.providers.antigravity;
         opc.enabled = settings.providers.opencode;
 
-        refresh_snapshot_timers(&mut cld, now, true, settings.bar_window_mode);
-        refresh_snapshot_timers(&mut cdx, now, false, settings.bar_window_mode);
-        refresh_snapshot_timers(&mut agy, now, false, settings.bar_window_mode);
-        refresh_snapshot_timers(&mut opc, now, false, settings.bar_window_mode);
+        refresh_snapshot_timers(&mut cld, now, settings.bar_window_mode);
+        refresh_snapshot_timers(&mut cdx, now, settings.bar_window_mode);
+        refresh_snapshot_timers(&mut agy, now, settings.bar_window_mode);
+        refresh_snapshot_timers(&mut opc, now, settings.bar_window_mode);
 
         let opencode_configured = load_opencode_api_key(&self.data_dir).is_some();
         let theme = self.theme_state.read().map(|t| *t).unwrap_or_default();
         let locale = i18n::resolve_locale(settings.language);
+        i18n::set_locale(locale);
         let update = self
             .update_info
             .read()
@@ -237,7 +240,23 @@ pub async fn poll_claude_plan_and_update(app: &AppHandle) {
     }
 }
 
-const CLAUDE_CONPTY_FALLBACK_STALE_SECS: i64 = 600; // 10 min
+const CLAUDE_USAGE_FALLBACK_STALE_SECS: i64 = 600; // 10 min
+
+fn is_claude_reading_fresh(snap: &ProviderSnapshot, now: i64, force: bool) -> bool {
+    if snap.status != ProviderStatus::Ok {
+        return false;
+    }
+    let Some(ts) = snap.updated_at_unix else {
+        return false;
+    };
+    let age = now - ts;
+    if force {
+        // Skip a redundant CLI launch if statusLine just updated moments ago
+        snap.source.as_deref() == Some("statusLine") && age < 45
+    } else {
+        age < CLAUDE_USAGE_FALLBACK_STALE_SECS
+    }
+}
 
 struct BusyGuard(Arc<AtomicBool>);
 impl Drop for BusyGuard {
@@ -246,10 +265,10 @@ impl Drop for BusyGuard {
     }
 }
 
-pub async fn poll_claude_conpty_fallback(app: &AppHandle, force: bool) {
+pub async fn poll_claude_usage_fallback(app: &AppHandle, force: bool) {
     let settings = current_settings(app);
     let enabled = settings.providers.claude;
-    if !enabled || !settings.claude_conpty_fallback {
+    if !enabled || !settings.claude_usage_fallback {
         return;
     }
 
@@ -257,22 +276,8 @@ pub async fn poll_claude_conpty_fallback(app: &AppHandle, force: bool) {
     let (skip, busy_flag) = {
         let state = app.state::<AppState>();
         let snap = state.claude_snap.read().ok();
-        let is_fresh = snap.as_ref().is_some_and(|s| {
-            if s.status != ProviderStatus::Ok {
-                return false;
-            }
-            let Some(ts) = s.updated_at_unix else {
-                return false;
-            };
-            let age = now - ts;
-            if force {
-                // Skip redundant ConPTY launch if statusLine just updated moments ago
-                s.source.as_deref() == Some("statusLine") && age < 45
-            } else {
-                age < CLAUDE_CONPTY_FALLBACK_STALE_SECS
-            }
-        });
-        (is_fresh, state.claude_conpty_busy.clone())
+        let is_fresh = snap.as_ref().is_some_and(|s| is_claude_reading_fresh(s, now, force));
+        (is_fresh, state.claude_usage_busy.clone())
     };
 
     if skip {
@@ -291,25 +296,36 @@ pub async fn poll_claude_conpty_fallback(app: &AppHandle, force: bool) {
     };
     let started_at = now_unix();
 
-    if let Ok(snap) = poll_claude_via_conpty(&exe, enabled).await {
-        let state = app.state::<AppState>();
-        let updated = if let Ok(mut g) = state.claude_snap.write() {
-            // Don't overwrite a fresher reading that arrived while ConPTY was running
-            let newer_exists = g.status == ProviderStatus::Ok
-                && g.updated_at_unix.is_some_and(|ts| ts >= started_at);
-            if !newer_exists {
-                *g = snap;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if updated {
-            let _ = emit_and_sync(app);
+    let result = poll_claude_usage(&exe, enabled).await;
+    let state = app.state::<AppState>();
+    if matches!(result, Err(ClaudeUsageError::ModelCalled)) {
+        // This CLI version spends quota on `/usage`: turn the fallback off, also across restarts
+        let disabled = state.settings.write().ok().map(|mut s| {
+            s.claude_usage_fallback = false;
+            s.clone()
+        });
+        if let Some(s) = disabled {
+            let _ = save_settings(&state.data_dir, &s);
         }
     }
+    if let Ok(mut g) = state.claude_snap.write() {
+        // Don't overwrite a fresher reading that arrived while the CLI was running
+        let newer_exists = g.status == ProviderStatus::Ok
+            && g.updated_at_unix.is_some_and(|ts| ts >= started_at);
+        match result {
+            Ok(snap) if !newer_exists => *g = snap,
+            Err(err) if !newer_exists => {
+                g.status_message = Some(match err {
+                    ClaudeUsageError::ModelCalled => {
+                        msg!("Leitura via /usage desligada: esta versão do Claude Code gastaria cota.", "Reading via /usage turned off: this Claude Code version would spend quota.")
+                    }
+                    ClaudeUsageError::Failed(msg) => msg,
+                });
+            }
+            _ => {}
+        }
+    }
+    let _ = emit_and_sync(app);
 }
 
 pub async fn poll_codex_rpc_and_update(app: &AppHandle) {
@@ -325,7 +341,7 @@ pub async fn poll_codex_rpc_and_update(app: &AppHandle) {
                     ProviderId::Codex,
                     enabled,
                     ProviderStatus::Error,
-                    Some("Executável codex.exe não encontrado.".to_string()),
+                    Some(msg!("Executável codex.exe não encontrado.", "codex.exe not found.")),
                 );
             }
         }
@@ -369,7 +385,7 @@ pub async fn poll_agy_and_update(app: &AppHandle) {
                 ProviderId::Antigravity,
                 enabled,
                 ProviderStatus::Error,
-                Some("Executável agy.exe não encontrado.".to_string()),
+                Some(msg!("Executável agy.exe não encontrado.", "agy.exe not found.")),
             );
         }
         let _ = emit_and_sync(app);
@@ -412,7 +428,7 @@ pub async fn poll_opencode_and_update(app: &AppHandle) {
                 ProviderId::Opencode,
                 enabled,
                 ProviderStatus::NotConfigured,
-                Some("Configure sua API key do OpenCode Go em Ajustes.".to_string()),
+                Some(msg!("Configure sua API key do OpenCode Go em Ajustes.", "Add your OpenCode Go API key in Settings.")),
             );
         }
         let _ = emit_and_sync(app);
@@ -464,7 +480,7 @@ pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String
     let cld_task = tokio::spawn(async move {
         if settings.providers.claude {
             poll_claude_plan_and_update(&app_cld).await;
-            poll_claude_conpty_fallback(&app_cld, true).await;
+            poll_claude_usage_fallback(&app_cld, true).await;
         }
     });
     let cdx_task = tokio::spawn(async move {
@@ -522,60 +538,64 @@ pub fn toggle_panel_internal(app: &AppHandle, source: PanelSource, widget_label:
     ensure_panel_topmost_no_resize(app);
 }
 
+fn apply_settings_patch(settings: &mut AppSettings, patch: SettingsPatch) {
+    if let Some(p) = patch.providers {
+        settings.providers = p;
+    }
+    if let Some(pos) = patch.taskbar_position {
+        settings.taskbar_position = pos;
+    }
+    if let Some(bm) = patch.bar_window_mode {
+        settings.bar_window_mode = bm;
+    }
+    if let Some(off) = patch.offset_x {
+        settings.offset_x = off.clamp(-800, 800);
+    }
+    if let Some(av) = patch.always_visible {
+        settings.always_visible = av;
+    }
+    if let Some(mm) = patch.monitor_mode {
+        settings.monitor_mode = mm;
+    }
+    if let Some(ae) = patch.autostart_enabled {
+        settings.autostart_enabled = ae;
+        settings.autostart_initialized = true;
+    }
+    if let Some(ne) = patch.notifications_enabled {
+        settings.notifications_enabled = ne;
+    }
+    if let Some(nr) = patch.notify_on_reset {
+        settings.notify_on_reset = nr;
+    }
+    if let Some(lang) = patch.language {
+        settings.language = lang;
+    }
+    if let Some(cf) = patch.claude_usage_fallback {
+        settings.claude_usage_fallback = cf;
+    }
+}
+
 pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result<AppSnapshot, String> {
     let state = app.state::<AppState>();
-    let mut autostart_changed: Option<bool> = None;
+    let autostart_changed: Option<bool>;
 
-    let (prev_codex, prev_agy, prev_opc, prev_conpty, next_settings) = {
+    let (prev_claude, prev_codex, prev_agy, prev_opc, prev_usage_fallback, language_changed, next_settings) = {
         let mut guard = state
             .settings
             .write()
-            .map_err(|_| "Falha ao travar configurações.".to_string())?;
+            .map_err(|_| msg!("Falha ao travar configurações.", "Could not lock settings."))?;
+        let prev_claude = guard.providers.claude;
         let prev_codex = guard.providers.codex;
         let prev_agy = guard.providers.antigravity;
         let prev_opc = guard.providers.opencode;
-        let prev_conpty = guard.claude_conpty_fallback;
+        let prev_usage_fallback = guard.claude_usage_fallback;
 
-        if let Some(p) = patch.providers {
-            guard.providers = p;
-        }
-        if let Some(pos) = patch.taskbar_position {
-            guard.taskbar_position = pos;
-        }
-        if let Some(bm) = patch.bar_window_mode {
-            guard.bar_window_mode = bm;
-        }
-        if let Some(off) = patch.offset_x {
-            guard.offset_x = off.clamp(-800, 800);
-        }
-        if let Some(av) = patch.always_visible {
-            guard.always_visible = av;
-        }
-        if let Some(mm) = patch.monitor_mode {
-            guard.monitor_mode = mm;
-        }
-        if let Some(ae) = patch.autostart_enabled {
-            if guard.autostart_enabled != ae {
-                autostart_changed = Some(ae);
-            }
-            guard.autostart_enabled = ae;
-            guard.autostart_initialized = true;
-        }
-        if let Some(ne) = patch.notifications_enabled {
-            guard.notifications_enabled = ne;
-        }
-        if let Some(nr) = patch.notify_on_reset {
-            guard.notify_on_reset = nr;
-        }
-        if let Some(lang) = patch.language {
-            guard.language = lang;
-        }
-        if let Some(cf) = patch.claude_conpty_fallback {
-            guard.claude_conpty_fallback = cf;
-        }
+        let language_changed = patch.language.is_some_and(|l| l != guard.language);
+        autostart_changed = patch.autostart_enabled.filter(|&ae| ae != guard.autostart_enabled);
+        apply_settings_patch(&mut guard, patch);
 
         let clone = guard.clone();
-        (prev_codex, prev_agy, prev_opc, prev_conpty, clone)
+        (prev_claude, prev_codex, prev_agy, prev_opc, prev_usage_fallback, language_changed, clone)
     };
 
     if let Some(enable) = autostart_changed {
@@ -597,7 +617,25 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
 
     save_settings(&state.data_dir, &next_settings)?;
 
+    if language_changed {
+        // Stored provider messages were built in the old language: collect them again
+        i18n::set_locale(i18n::resolve_locale(next_settings.language));
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = refresh_now_internal(&handle).await;
+        });
+    }
+
     // Kick off immediate collection if a provider was just re-enabled
+    let claude_enabled = !prev_claude && next_settings.providers.claude;
+    if claude_enabled {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            reload_claude_from_disk(&handle);
+            poll_claude_plan_and_update(&handle).await;
+            poll_claude_usage_fallback(&handle, false).await;
+        });
+    }
     if !prev_codex && next_settings.providers.codex {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -617,10 +655,14 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
             poll_opencode_and_update(&handle).await;
         });
     }
-    if !prev_conpty && next_settings.claude_conpty_fallback && next_settings.providers.claude {
+    if !claude_enabled
+        && !prev_usage_fallback
+        && next_settings.claude_usage_fallback
+        && next_settings.providers.claude
+    {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            poll_claude_conpty_fallback(&handle, false).await;
+            poll_claude_usage_fallback(&handle, false).await;
         });
     }
 
@@ -693,7 +735,7 @@ pub fn update_settings(app: AppHandle, patch: SettingsPatch) -> Result<AppSnapsh
 pub fn install_claude_hook(app: AppHandle) -> Result<AppSnapshot, String> {
     let state = app.state::<AppState>();
     let app_exe = std::env::current_exe()
-        .map_err(|e| format!("Não foi possível localizar o executável do TokenBar: {}", e))?;
+        .map_err(|e| msg!("Não foi possível localizar o executável do TokenBar: {}", "Could not locate the TokenBar executable: {}", e))?;
     let status = install_integration(&state.claude_dir, &state.data_dir, &app_exe)?;
     if let Ok(mut g) = state.claude_integration.write() {
         *g = status.clone();
@@ -754,7 +796,7 @@ pub fn clear_opencode_api_key(app: AppHandle) -> Result<AppSnapshot, String> {
             ProviderId::Opencode,
             enabled,
             ProviderStatus::NotConfigured,
-            Some("Configure sua API key do OpenCode Go em Ajustes.".to_string()),
+            Some(msg!("Configure sua API key do OpenCode Go em Ajustes.", "Add your OpenCode Go API key in Settings.")),
         );
     }
     Ok(emit_and_sync(&app))
@@ -775,6 +817,7 @@ pub fn make_initial_state() -> AppState {
     let claude_dir = resolve_claude_dir();
     let codex_sessions_dir = resolve_codex_sessions_dir();
     let settings = crate::config::load_settings(&data_dir);
+    i18n::set_locale(i18n::resolve_locale(settings.language));
     let now = now_unix();
 
     let claude_integration = detect_integration(&claude_dir, &data_dir);
@@ -790,15 +833,16 @@ pub fn make_initial_state() -> AppState {
                 ProviderId::Codex,
                 settings.providers.codex,
                 ProviderStatus::AwaitingData,
-                Some("Carregando limites do Codex...".to_string()),
+                Some(msg!("Carregando limites do Codex...", "Loading Codex limits...")),
             )
         });
     let agy_snap = ProviderSnapshot::empty(
         ProviderId::Antigravity,
         settings.providers.antigravity,
         ProviderStatus::AwaitingData,
-        Some("Carregando limites do Antigravity...".to_string()),
+        Some(msg!("Carregando limites do Antigravity...", "Loading Antigravity limits...")),
     );
+    migrate_opencode_api_key(&data_dir);
     let opencode_configured = load_opencode_api_key(&data_dir).is_some();
     let opencode_snap = ProviderSnapshot::empty(
         ProviderId::Opencode,
@@ -810,11 +854,10 @@ pub fn make_initial_state() -> AppState {
         },
         Some(
             if opencode_configured {
-                "Carregando limites do OpenCode Go..."
+                msg!("Carregando limites do OpenCode Go...", "Loading OpenCode Go limits...")
             } else {
-                "Configure sua API key do OpenCode Go em Ajustes."
-            }
-            .to_string(),
+                msg!("Configure sua API key do OpenCode Go em Ajustes.", "Add your OpenCode Go API key in Settings.")
+            },
         ),
     );
     let alerts = AlertTracker::load(&data_dir);
@@ -828,7 +871,7 @@ pub fn make_initial_state() -> AppState {
         theme_state: Arc::new(RwLock::new(detect_system_theme())),
         claude_snap: RwLock::new(claude_snap),
         claude_plan: RwLock::new(None),
-        claude_conpty_busy: Arc::new(AtomicBool::new(false)),
+        claude_usage_busy: Arc::new(AtomicBool::new(false)),
         codex_snap: RwLock::new(codex_snap),
         agy_snap: RwLock::new(agy_snap),
         opencode_snap: RwLock::new(opencode_snap),
@@ -844,4 +887,52 @@ pub fn make_initial_state() -> AppState {
 pub fn init_defaults_and_data_dir(app: &AppHandle) {
     let _ = resolve_data_dir();
     let _ = std::fs::create_dir_all(app.state::<AppState>().data_dir.clone());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::LanguagePreference;
+
+    #[test]
+    fn settings_patch_changes_only_what_it_names() {
+        let mut settings = AppSettings::default();
+        apply_settings_patch(
+            &mut settings,
+            SettingsPatch {
+                offset_x: Some(5000),
+                language: Some(LanguagePreference::PtBr),
+                autostart_enabled: Some(false),
+                ..Default::default()
+            },
+        );
+        assert_eq!(settings.offset_x, 800); // clamped
+        assert_eq!(settings.language, LanguagePreference::PtBr);
+        assert!(!settings.autostart_enabled);
+        assert!(settings.autostart_initialized);
+
+        let defaults = AppSettings::default();
+        assert_eq!(settings.notifications_enabled, defaults.notifications_enabled);
+        assert_eq!(settings.claude_usage_fallback, defaults.claude_usage_fallback);
+        assert_eq!(settings.providers.claude, defaults.providers.claude);
+    }
+
+    #[test]
+    fn claude_fallback_runs_only_when_the_reading_is_old() {
+        let mut snap =
+            ProviderSnapshot::empty(ProviderId::Claude, true, ProviderStatus::AwaitingData, None);
+        snap.updated_at_unix = Some(1000);
+        assert!(!is_claude_reading_fresh(&snap, 1001, false));
+
+        snap.status = ProviderStatus::Ok;
+        snap.source = Some("claude /usage".to_string());
+        assert!(is_claude_reading_fresh(&snap, 1599, false));
+        assert!(!is_claude_reading_fresh(&snap, 1600, false));
+
+        // A manual refresh only trusts a statusLine reading from the last few seconds
+        assert!(!is_claude_reading_fresh(&snap, 1001, true));
+        snap.source = Some("statusLine".to_string());
+        assert!(is_claude_reading_fresh(&snap, 1044, true));
+        assert!(!is_claude_reading_fresh(&snap, 1045, true));
+    }
 }

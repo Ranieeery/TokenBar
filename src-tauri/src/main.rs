@@ -6,5 +6,9 @@ fn main() {
         tokenbar_lib::run_claude_hook_cli();
         return;
     }
+    if std::env::args_os().any(|a| a == "--uninstall-claude-hook") {
+        tokenbar_lib::run_uninstall_claude_hook_cli();
+        return;
+    }
     tokenbar_lib::run();
 }

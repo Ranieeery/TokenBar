@@ -1,3 +1,4 @@
+use crate::i18n::msg;
 use crate::models::{ProviderId, ProviderSnapshot, ProviderStatus, UsageWindow};
 use crate::providers::{
     apply_auto_reset, compute_critical, find_exe_in_path, parse_timestamp_unix,
@@ -323,7 +324,7 @@ pub fn read_latest_rollout_snapshot(
     }
     let mut files = Vec::new();
     collect_rollout_files(sessions_dir, &mut files);
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|(mtime, _)| std::cmp::Reverse(*mtime));
 
     for (mtime, path) in files.into_iter().take(MAX_ROLLOUT_FILES_TO_SCAN) {
         let mtime_unix = system_time_to_unix(mtime);
@@ -343,17 +344,17 @@ pub fn parse_app_server_response(
     enabled: bool,
 ) -> Result<ProviderSnapshot, String> {
     let val: Value = serde_json::from_str(raw)
-        .map_err(|e| format!("Resposta inválida do Codex app-server: {}", e))?;
+        .map_err(|e| msg!("Resposta inválida do Codex app-server: {}", "Invalid response from Codex app-server: {}", e))?;
     if let Some(err) = val.get("error") {
-        return Err(format!("Codex app-server retornou erro: {}", err));
+        return Err(msg!("Codex app-server retornou erro: {}", "Codex app-server returned an error: {}", err));
     }
     let rl = val
         .get("result")
         .and_then(|r| r.get("rateLimits"))
-        .ok_or_else(|| "Resposta do Codex app-server sem rateLimits.".to_string())?;
+        .ok_or_else(|| msg!("Resposta do Codex app-server sem rateLimits.", "Codex app-server response has no rateLimits."))?;
 
     extract_rate_limits_snapshot(rl, now, now, "app-server", true, enabled)
-        .ok_or_else(|| "Sem janelas de limite em rateLimits.".to_string())
+        .ok_or_else(|| msg!("Sem janelas de limite em rateLimits.", "No limit windows in rateLimits."))
 }
 
 pub async fn poll_codex_app_server(
@@ -372,16 +373,16 @@ pub async fn poll_codex_app_server(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Falha ao iniciar codex.exe app-server: {}", e))?;
+        .map_err(|e| msg!("Falha ao iniciar codex.exe app-server: {}", "Could not start codex.exe app-server: {}", e))?;
 
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| "Falha ao abrir stdin do codex app-server.".to_string())?;
+        .ok_or_else(|| msg!("Falha ao abrir stdin do codex app-server.", "Could not open codex app-server stdin."))?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "Falha ao abrir stdout do codex app-server.".to_string())?;
+        .ok_or_else(|| msg!("Falha ao abrir stdout do codex app-server.", "Could not open codex app-server stdout."))?;
 
     let rpc_fut = async {
         let mut reader = BufReader::new(stdout).lines();
@@ -395,19 +396,19 @@ pub async fn poll_codex_app_server(
         stdin
             .write_all(format!("{}\n", init_req).as_bytes())
             .await
-            .map_err(|e| format!("Falha ao enviar initialize: {}", e))?;
+            .map_err(|e| msg!("Falha ao enviar initialize: {}", "Could not send initialize: {}", e))?;
         stdin
             .flush()
             .await
-            .map_err(|e| format!("Falha ao flush initialize: {}", e))?;
+            .map_err(|e| msg!("Falha ao flush initialize: {}", "Could not flush initialize: {}", e))?;
 
         // Wait for id: 1
         loop {
             let line = reader
                 .next_line()
                 .await
-                .map_err(|e| format!("Erro lendo stdout (init): {}", e))?
-                .ok_or_else(|| "codex app-server encerrou antes do initialize.".to_string())?;
+                .map_err(|e| msg!("Erro lendo stdout (init): {}", "Error reading stdout (init): {}", e))?
+                .ok_or_else(|| msg!("codex app-server encerrou antes do initialize.", "codex app-server exited before initialize."))?;
             if let Ok(v) = serde_json::from_str::<Value>(&line) {
                 if v.get("id").and_then(Value::as_i64) == Some(1) {
                     break;
@@ -425,19 +426,19 @@ pub async fn poll_codex_app_server(
         stdin
             .write_all(format!("{}\n{}\n", initialized, read_req).as_bytes())
             .await
-            .map_err(|e| format!("Falha ao enviar rateLimits/read: {}", e))?;
+            .map_err(|e| msg!("Falha ao enviar rateLimits/read: {}", "Could not send rateLimits/read: {}", e))?;
         stdin
             .flush()
             .await
-            .map_err(|e| format!("Falha ao flush rateLimits/read: {}", e))?;
+            .map_err(|e| msg!("Falha ao flush rateLimits/read: {}", "Could not flush rateLimits/read: {}", e))?;
 
         // Wait for id: 2, skipping async notifications
         loop {
             let line = reader
                 .next_line()
                 .await
-                .map_err(|e| format!("Erro lendo stdout (rateLimits): {}", e))?
-                .ok_or_else(|| "codex app-server encerrou antes da resposta.".to_string())?;
+                .map_err(|e| msg!("Erro lendo stdout (rateLimits): {}", "Error reading stdout (rateLimits): {}", e))?
+                .ok_or_else(|| msg!("codex app-server encerrou antes da resposta.", "codex app-server exited before responding."))?;
             if let Ok(v) = serde_json::from_str::<Value>(&line) {
                 if v.get("id").and_then(Value::as_i64) == Some(2) {
                     return parse_app_server_response(&line, now, enabled);
@@ -451,7 +452,7 @@ pub async fn poll_codex_app_server(
 
     match result {
         Ok(res) => res,
-        Err(_) => Err("Tempo esgotado consultando codex app-server.".to_string()),
+        Err(_) => Err(msg!("Tempo esgotado consultando codex app-server.", "Timed out querying codex app-server.")),
     }
 }
 

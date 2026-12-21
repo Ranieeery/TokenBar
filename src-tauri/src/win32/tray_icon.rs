@@ -142,11 +142,11 @@ mod tests {
     fn renders_expected_rgba_buffer_for_dark_and_light_modes() {
         let buf3_dark = render_tray_icon(&[Some(85.0), Some(30.0), Some(10.0)], false);
         assert_eq!(buf3_dark.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
-        assert!(buf3_dark.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
+        assert!(buf3_dark.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count() > 400);
 
         let buf4_light = render_tray_icon(&[Some(90.0), Some(60.0), Some(35.0), Some(12.0)], true);
         assert_eq!(buf4_light.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
-        assert!(buf4_light.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
+        assert!(buf4_light.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count() > 400);
         // Center pixel of plate should be brighter in light mode than dark mode
         let corner_idx = (4 * TRAY_ICON_SIZE + 4) * 4;
         assert!(buf4_light[corner_idx] > buf3_dark[corner_idx]);

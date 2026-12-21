@@ -1,3 +1,4 @@
+use crate::i18n::msg;
 use crate::models::UpdateInfo;
 use serde_json::Value;
 use std::os::windows::process::CommandExt;
@@ -61,13 +62,13 @@ pub fn parse_github_latest_release(
     now_unix: i64,
 ) -> Result<UpdateInfo, String> {
     let value: Value =
-        serde_json::from_str(raw).map_err(|e| format!("Invalid GitHub JSON: {}", e))?;
+        serde_json::from_str(raw).map_err(|e| msg!("JSON inválido do GitHub: {}", "Invalid GitHub JSON: {}", e))?;
     let tag_name = value
         .get("tag_name")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Missing tag_name in release response.".to_string())?;
+        .ok_or_else(|| msg!("Resposta sem tag_name.", "Missing tag_name in release response."))?;
 
     let latest_clean = tag_name
         .strip_prefix('v')
@@ -93,7 +94,7 @@ pub async fn check_latest_release(now_unix: i64) -> Result<UpdateInfo, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|e| format!("HTTP client error: {}", e))?;
+        .map_err(|e| msg!("Erro no cliente HTTP: {}", "HTTP client error: {}", e))?;
 
     let response = client
         .get(GITHUB_LATEST_API_URL)
@@ -101,11 +102,11 @@ pub async fn check_latest_release(now_unix: i64) -> Result<UpdateInfo, String> {
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|e| format!("Network error: {}", e))?;
+        .map_err(|e| msg!("Erro de rede: {}", "Network error: {}", e))?;
 
     let status = response.status();
     if status.as_u16() == 404 {
-        return Err("No published releases found.".to_string());
+        return Err(msg!("Nenhuma versão publicada.", "No published releases found."));
     }
     if !status.is_success() {
         return Err(format!("GitHub HTTP {}", status.as_u16()));
@@ -114,7 +115,7 @@ pub async fn check_latest_release(now_unix: i64) -> Result<UpdateInfo, String> {
     let body = response
         .text()
         .await
-        .map_err(|e| format!("Failed reading response: {}", e))?;
+        .map_err(|e| msg!("Falha ao ler a resposta: {}", "Failed reading response: {}", e))?;
 
     parse_github_latest_release(&body, CURRENT_VERSION, now_unix)
 }
@@ -125,7 +126,7 @@ pub fn open_github_release_url(url: Option<&str>) -> Result<(), String> {
         .args(["url.dll,FileProtocolHandler", &target])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| format!("Failed to open browser: {}", e))?;
+        .map_err(|e| msg!("Falha ao abrir o navegador: {}", "Failed to open browser: {}", e))?;
     Ok(())
 }
 

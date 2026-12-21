@@ -1,3 +1,4 @@
+use crate::i18n::msg;
 use crate::models::{ProviderId, ProviderSnapshot, ProviderStatus, UsageWindow};
 use crate::providers::{apply_auto_reset, compute_critical, parse_timestamp_unix};
 use serde_json::Value;
@@ -47,7 +48,7 @@ pub fn parse_opencode_usage_json(
     enabled: bool,
 ) -> Result<ProviderSnapshot, String> {
     let val: Value = serde_json::from_str(raw)
-        .map_err(|e| format!("Resposta inválida do OpenCode Go: {}", e))?;
+        .map_err(|e| msg!("Resposta inválida do OpenCode Go: {}", "Invalid response from OpenCode Go: {}", e))?;
     let usage = val.get("usage").unwrap_or(&val);
 
     let mut windows = Vec::new();
@@ -68,7 +69,7 @@ pub fn parse_opencode_usage_json(
     }
 
     if windows.is_empty() {
-        return Err("Resposta do OpenCode Go sem janelas de uso.".to_string());
+        return Err(msg!("Resposta do OpenCode Go sem janelas de uso.", "OpenCode Go response has no usage windows."));
     }
 
     let (critical_remaining, critical_window_label) = compute_critical(&windows, &[]);
@@ -99,30 +100,30 @@ pub async fn poll_opencode_go(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .build()
-        .map_err(|e| format!("Falha ao inicializar cliente HTTP: {}", e))?;
+        .map_err(|e| msg!("Falha ao inicializar cliente HTTP: {}", "Could not start the HTTP client: {}", e))?;
 
     let resp = client
         .get(OPENCODE_GO_USAGE_URL)
         .bearer_auth(api_key.trim())
         .send()
         .await
-        .map_err(|e| format!("Falha de rede consultando OpenCode Go: {}", e))?;
+        .map_err(|e| msg!("Falha de rede consultando OpenCode Go: {}", "Network error querying OpenCode Go: {}", e))?;
 
     let status = resp.status();
     if status.as_u16() == 401 {
-        return Err("Chave da API OpenCode inválida.".to_string());
+        return Err(msg!("Chave da API OpenCode inválida.", "Invalid OpenCode API key."));
     }
     if status.as_u16() == 403 {
-        return Err("Chave sem assinatura OpenCode Go ativa.".to_string());
+        return Err(msg!("Chave sem assinatura OpenCode Go ativa.", "This key has no active OpenCode Go subscription."));
     }
     if !status.is_success() {
-        return Err(format!("OpenCode Go retornou HTTP {}.", status.as_u16()));
+        return Err(msg!("OpenCode Go retornou HTTP {}.", "OpenCode Go returned HTTP {}.", status.as_u16()));
     }
 
     let body = resp
         .text()
         .await
-        .map_err(|e| format!("Erro lendo resposta do OpenCode Go: {}", e))?;
+        .map_err(|e| msg!("Erro lendo resposta do OpenCode Go: {}", "Error reading the OpenCode Go response: {}", e))?;
     parse_opencode_usage_json(&body, now, enabled)
 }
 

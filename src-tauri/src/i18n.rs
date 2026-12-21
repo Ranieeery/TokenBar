@@ -1,4 +1,28 @@
 use crate::models::{LanguagePreference, ResolvedLocale};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LOCALE_IS_PT_BR: AtomicBool = AtomicBool::new(false);
+
+/// Sets the language `msg!` uses for messages built away from the settings (providers, config).
+pub fn set_locale(locale: ResolvedLocale) {
+    LOCALE_IS_PT_BR.store(locale == ResolvedLocale::PtBr, Ordering::Relaxed);
+}
+
+pub fn is_pt_br() -> bool {
+    LOCALE_IS_PT_BR.load(Ordering::Relaxed)
+}
+
+/// `msg!("texto {}", "text {}", arg)`: formats the PT-BR or the EN template with the same args.
+macro_rules! msg {
+    ($pt:literal, $en:literal $(, $arg:expr)* $(,)?) => {
+        if $crate::i18n::is_pt_br() {
+            format!($pt $(, $arg)*)
+        } else {
+            format!($en $(, $arg)*)
+        }
+    };
+}
+pub(crate) use msg;
 
 pub struct BackendStrings {
     pub open_panel: &'static str,
@@ -180,6 +204,14 @@ mod tests {
         assert_eq!(parse_locale_name("pt_PT"), ResolvedLocale::PtBr);
         assert_eq!(parse_locale_name("en-US"), ResolvedLocale::En);
         assert_eq!(parse_locale_name("es-ES"), ResolvedLocale::En);
+    }
+
+    #[test]
+    fn msg_follows_the_current_locale() {
+        set_locale(ResolvedLocale::PtBr);
+        assert_eq!(msg!("Falha: {}", "Failed: {}", 7), "Falha: 7");
+        set_locale(ResolvedLocale::En);
+        assert_eq!(msg!("Falha: {}", "Failed: {}", 7), "Failed: 7");
     }
 
     #[test]

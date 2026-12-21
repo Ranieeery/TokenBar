@@ -1,6 +1,6 @@
 pub mod antigravity;
 pub mod claude;
-pub mod claude_conpty;
+pub mod claude_usage;
 pub mod codex;
 pub mod opencode;
 
@@ -9,10 +9,11 @@ use chrono::DateTime;
 use serde_json::Value;
 use std::env;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::Output;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub const CLAUDE_STALE_SECONDS: i64 = 1800; // 30 min
+pub const STALE_SECONDS: i64 = 1800; // 30 min
 
 pub fn now_unix() -> i64 {
     SystemTime::now()
@@ -36,6 +37,16 @@ pub fn find_exe_in_path(exe_name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Runs `cmd` to completion, killing it on timeout. Returns `None` if it timed out.
+pub async fn output_with_timeout(
+    cmd: &mut tokio::process::Command,
+    timeout: Duration,
+) -> Option<std::io::Result<Output>> {
+    // Without kill_on_drop, tokio leaves the child running once the timed-out future is dropped
+    cmd.kill_on_drop(true);
+    tokio::time::timeout(timeout, cmd.output()).await.ok()
 }
 
 pub fn parse_timestamp_unix(val: &Value) -> Option<i64> {
@@ -239,7 +250,6 @@ pub fn compute_selected_window(
 pub fn refresh_snapshot_timers(
     snapshot: &mut ProviderSnapshot,
     now: i64,
-    mark_claude_stale: bool,
     mode: BarWindowMode,
 ) {
     for w in &mut snapshot.windows {
@@ -253,11 +263,9 @@ pub fn refresh_snapshot_timers(
     let (sel_pct, sel_lbl) = compute_selected_window(&snapshot.windows, &snapshot.groups, mode);
     snapshot.critical_remaining = sel_pct;
     snapshot.critical_window_label = sel_lbl;
-    if mark_claude_stale {
-        snapshot.is_stale = snapshot
-            .updated_at_unix
-            .is_some_and(|ts| (now - ts) > CLAUDE_STALE_SECONDS);
-    }
+    snapshot.is_stale = snapshot
+        .updated_at_unix
+        .is_some_and(|ts| (now - ts) > STALE_SECONDS);
 }
 
 #[cfg(test)]
@@ -319,14 +327,34 @@ mod tests {
         };
 
         // Before weekly reset: 7d == 0% overrides 5h == 95%
-        refresh_snapshot_timers(&mut snap, 2000000000, false, BarWindowMode::FiveHour);
+        refresh_snapshot_timers(&mut snap, 2000000000, BarWindowMode::FiveHour);
         assert_eq!(snap.critical_remaining, Some(0.0));
         assert_eq!(snap.critical_window_label.as_deref(), Some("7d"));
+        assert!(!snap.is_stale);
 
         // After weekly reset passes: auto-reset clears 7d override -> shows 5h again
-        refresh_snapshot_timers(&mut snap, 2000060000, false, BarWindowMode::FiveHour);
+        refresh_snapshot_timers(&mut snap, 2000060000, BarWindowMode::FiveHour);
         assert_eq!(snap.critical_remaining, Some(100.0));
         assert_eq!(snap.critical_window_label.as_deref(), Some("5h"));
+        // The last reading is >30 min old, so the inferred 100% must be flagged for any provider
+        assert!(snap.is_stale);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn output_with_timeout_kills_the_child() {
+        let tmp = tempfile::tempdir().unwrap();
+        let marker = tmp.path().join("survived.txt");
+        let mut cmd = tokio::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-Command"])
+            .arg("Start-Sleep -Seconds 3; Set-Content -LiteralPath $env:TB_MARKER -Value x")
+            .env("TB_MARKER", &marker)
+            .creation_flags(CREATE_NO_WINDOW);
+
+        let out = output_with_timeout(&mut cmd, Duration::from_millis(500)).await;
+        assert!(out.is_none());
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        assert!(!marker.exists(), "child kept running after the timeout");
     }
 
     #[test]

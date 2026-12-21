@@ -118,7 +118,7 @@ mod platform {
 
     pub fn raw_hwnd_to_win(window: &tauri::WebviewWindow) -> Option<HWND> {
         let hwnd = window.hwnd().ok()?;
-        Some(HWND(hwnd.0 as *mut c_void))
+        Some(HWND(hwnd.0))
     }
 
     pub fn configure_widget_hwnd(window: &tauri::WebviewWindow) {
@@ -524,6 +524,7 @@ mod platform {
         HWND_TOPMOST
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_widget_rect(
         hwnd: HWND,
         x: i32,

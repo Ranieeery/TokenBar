@@ -109,9 +109,11 @@ function formatProviderMeta(
         formatRelativeAge(p.updated_at_unix, nowUnix, locale),
       )
     : "";
-  const title = [plan, ageTip].filter(Boolean).join(" · ");
+  // An "ok" snapshot carrying a message means the latest poll failed and these are older numbers
+  const pollError = p.status === "ok" ? (p.status_message ?? "") : "";
+  const title = [plan, ageTip, pollError].filter(Boolean).join(" · ");
 
-  if (p.status === "ok" && p.is_stale) {
+  if (p.status === "ok" && (p.is_stale || pollError)) {
     return {
       html: `<span class="stale-indicator"></span><span title="${escapeHtml(title)}">${escapeHtml(formatRelativeAge(p.updated_at_unix, nowUnix, locale))}</span>`,
       stale: true,
@@ -396,11 +398,11 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
       </div>
       <div class="setting-row">
         <div class="setting-label">
-          <strong>${escapeHtml(t.claudeConptyLabel)}</strong>
-          <small>${escapeHtml(t.claudeConptySub)}</small>
+          <strong>${escapeHtml(t.claudeUsageLabel)}</strong>
+          <small>${escapeHtml(t.claudeUsageSub)}</small>
         </div>
         <label class="win-switch">
-          <input type="checkbox" id="claude-conpty-toggle" ${st.claude_conpty_fallback ? "checked" : ""} />
+          <input type="checkbox" id="claude-usage-toggle" ${st.claude_usage_fallback ? "checked" : ""} />
           <span class="win-switch-track"></span>
         </label>
       </div>
@@ -722,9 +724,9 @@ function bindEvents(): void {
     void applySettings({ notify_on_reset: notifyResetToggle.checked });
   });
 
-  const claudeConptyToggle = root.querySelector<HTMLInputElement>("#claude-conpty-toggle");
-  claudeConptyToggle?.addEventListener("change", () => {
-    void applySettings({ claude_conpty_fallback: claudeConptyToggle.checked });
+  const claudeUsageToggle = root.querySelector<HTMLInputElement>("#claude-usage-toggle");
+  claudeUsageToggle?.addEventListener("change", () => {
+    void applySettings({ claude_usage_fallback: claudeUsageToggle.checked });
   });
 
   const opencodeInput = root.querySelector<HTMLInputElement>("#opencode-key-input");

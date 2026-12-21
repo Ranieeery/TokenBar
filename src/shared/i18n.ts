@@ -50,8 +50,8 @@ export interface UiStrings {
   claudeNotConfigured: string;
   claudeSetupNote: string;
   claudeSetupBtn: string;
-  claudeConptyLabel: string;
-  claudeConptySub: string;
+  claudeUsageLabel: string;
+  claudeUsageSub: string;
   reconfigure: string;
   restoreOriginal: string;
   claudeInstalledToast: string;
@@ -133,14 +133,14 @@ const EN: UiStrings = {
   claudeSetupNote:
     "Official <code>statusLine</code> integration. Creates an automatic backup of <code>settings.json</code> and preserves existing hooks.",
   claudeSetupBtn: "Set up Claude Code",
-  claudeConptyLabel: "CLI /usage fallback (opt-in)",
-  claudeConptySub: "Runs claude.exe invisibly to read /usage for Claude Desktop",
+  claudeUsageLabel: "CLI /usage fallback (opt-in)",
+  claudeUsageSub: "Runs claude -p \"/usage\" to track Claude Desktop too",
   reconfigure: "Reconfigure",
   restoreOriginal: "Restore original",
   claudeInstalledToast: "Claude Code configured! Backup saved in ~/.claude.",
   claudeRestoredToast: "Original Claude Code statusLine restored.",
   opencodeSection: "OpenCode Go (optional)",
-  opencodeSavedNote: "Key stored locally in %LOCALAPPDATA%\\TokenBar.",
+  opencodeSavedNote: "Key stored on this PC, encrypted for your Windows user.",
   opencodeEmptyNote:
     "Paste your official OpenCode Go API key (Free plans have no fixed quota).",
   opencodeCardNote:
@@ -218,14 +218,14 @@ const PT_BR: UiStrings = {
   claudeSetupNote:
     "Integração oficial via <code>statusLine</code>. Faz backup automático do <code>settings.json</code> e preserva seus hooks existentes.",
   claudeSetupBtn: "Configurar Claude Code",
-  claudeConptyLabel: "Fallback via CLI /usage (opcional)",
-  claudeConptySub: "Executa claude.exe invisível para ler /usage no Claude Desktop",
+  claudeUsageLabel: "Fallback via CLI /usage (opcional)",
+  claudeUsageSub: "Executa claude -p \"/usage\" para acompanhar também o Claude Desktop",
   reconfigure: "Reconfigurar",
   restoreOriginal: "Restaurar original",
   claudeInstalledToast: "Claude Code configurado! Backup salvo em ~/.claude.",
   claudeRestoredToast: "statusLine original do Claude Code restaurado.",
   opencodeSection: "OpenCode Go (opcional)",
-  opencodeSavedNote: "Chave salva localmente em %LOCALAPPDATA%\\TokenBar.",
+  opencodeSavedNote: "Chave salva neste PC, criptografada para o seu usuário do Windows.",
   opencodeEmptyNote:
     "Cole sua API key oficial do OpenCode Go (planos Free não possuem cota fixa).",
   opencodeCardNote:

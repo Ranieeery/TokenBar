@@ -121,3 +121,44 @@ pub fn run_claude_hook_cli() {
     write_statusline_atomic(&data_dir, &buf);
     run_chained_command(&data_dir, &buf);
 }
+
+/// `--uninstall-claude-hook`: run by the uninstaller, before tokenbar.exe is deleted.
+pub fn run_uninstall_claude_hook_cli() {
+    let Ok(exe) = env::current_exe() else {
+        return;
+    };
+    let _ = crate::providers::claude::disconnect_for_uninstall(
+        &crate::config::resolve_claude_dir(),
+        &crate::config::resolve_data_dir(),
+        &exe,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn statusline_write_replaces_the_previous_reading() {
+        let tmp = tempdir().unwrap();
+        let data_dir = tmp.path().join("new-folder");
+        write_statusline_atomic(&data_dir, b"first, longer reading");
+        write_statusline_atomic(&data_dir, b"second");
+        assert_eq!(fs::read(data_dir.join("claude-statusline.json")).unwrap(), b"second");
+        assert_eq!(fs::read_dir(&data_dir).unwrap().count(), 1, "temp file left behind");
+    }
+
+    #[test]
+    fn chained_command_receives_the_same_stdin() {
+        let tmp = tempdir().unwrap();
+        // No chained command: nothing to run
+        run_chained_command(tmp.path(), b"ignored");
+
+        let out = tmp.path().join("out.txt");
+        let cmd = format!("cat > '{}'", out.to_string_lossy().replace('\\', "/"));
+        fs::write(tmp.path().join("claude-chained-command.txt"), cmd).unwrap();
+        run_chained_command(tmp.path(), br#"{"model":"x"}"#);
+        assert_eq!(fs::read(&out).unwrap(), br#"{"model":"x"}"#);
+    }
+}

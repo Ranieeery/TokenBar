@@ -20,7 +20,8 @@ function buildTooltip(p: ProviderSnapshot, nowUnix: number, locale: ResolvedLoca
   const win = p.critical_window_label ? ` (${p.critical_window_label})` : "";
   const age = p.updated_at_unix ? ` • ${formatRelativeAge(p.updated_at_unix, nowUnix, locale)}` : "";
   const stale = p.is_stale ? ` • ${s.staleTooltip}` : "";
-  return `${p.display_name}: ${pct}${win}${age}${stale}`;
+  const pollError = p.status === "ok" && p.status_message ? ` • ${p.status_message}` : "";
+  return `${p.display_name}: ${pct}${win}${age}${stale}${pollError}`;
 }
 
 function render(): void {

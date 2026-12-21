@@ -1,10 +1,11 @@
+use crate::i18n::msg;
 use crate::config::{atomic_write_bytes, resolve_home_dir};
 use crate::models::{
     ClaudeIntegrationStatus, ProviderId, ProviderSnapshot, ProviderStatus, UsageWindow,
 };
 use crate::providers::{
-    apply_auto_reset, compute_critical, find_exe_in_path, parse_timestamp_unix,
-    system_time_to_unix, CLAUDE_STALE_SECONDS, CREATE_NO_WINDOW,
+    apply_auto_reset, compute_critical, find_exe_in_path, output_with_timeout,
+    parse_timestamp_unix, system_time_to_unix, STALE_SECONDS, CREATE_NO_WINDOW,
 };
 use chrono::Local;
 use serde_json::{json, Value};
@@ -17,6 +18,8 @@ use tokio::process::Command;
 pub const STATUSLINE_FILENAME: &str = "claude-statusline.json";
 pub const CHAINED_COMMAND_FILENAME: &str = "claude-chained-command.txt";
 pub const ORIGINAL_STATUSLINE_FILENAME: &str = "claude-original-statusline.json";
+const RECONNECT_FILENAME: &str = "claude-reconnect-after-upgrade";
+const RECONNECT_WINDOW: Duration = Duration::from_secs(3600);
 pub const HOOK_ARG: &str = "--claude-hook";
 
 pub fn statusline_output_path(data_dir: &Path) -> PathBuf {
@@ -124,32 +127,33 @@ pub fn install_integration(
     app_exe: &Path,
 ) -> Result<ClaudeIntegrationStatus, String> {
     if !app_exe.is_file() {
-        return Err(format!(
+        return Err(msg!(
             "Executável do TokenBar não encontrado em {:?}.",
+            "TokenBar executable not found at {:?}.",
             app_exe
         ));
     }
 
     fs::create_dir_all(data_dir)
-        .map_err(|e| format!("Falha ao criar pasta de dados {:?}: {}", data_dir, e))?;
+        .map_err(|e| msg!("Falha ao criar pasta de dados {:?}: {}", "Could not create data folder {:?}: {}", data_dir, e))?;
     fs::create_dir_all(claude_dir)
-        .map_err(|e| format!("Falha ao criar pasta Claude {:?}: {}", claude_dir, e))?;
+        .map_err(|e| msg!("Falha ao criar pasta Claude {:?}: {}", "Could not create Claude folder {:?}: {}", claude_dir, e))?;
 
     let settings_path = claude_dir.join("settings.json");
     let mut root_obj = if settings_path.is_file() {
         let raw = fs::read_to_string(&settings_path)
-            .map_err(|e| format!("Falha ao ler {:?}: {}", settings_path, e))?;
+            .map_err(|e| msg!("Falha ao ler {:?}: {}", "Could not read {:?}: {}", settings_path, e))?;
 
         let timestamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
         let backup_path = claude_dir.join(format!("settings.json.tokenbar-backup-{}.json", timestamp));
         fs::write(&backup_path, raw.as_bytes())
-            .map_err(|e| format!("Falha ao criar backup {:?}: {}", backup_path, e))?;
+            .map_err(|e| msg!("Falha ao criar backup {:?}: {}", "Could not create backup {:?}: {}", backup_path, e))?;
 
         let parsed: Value = serde_json::from_str(&raw)
-            .map_err(|e| format!("settings.json inválido (abortando sem alterar): {}", e))?;
+            .map_err(|e| msg!("settings.json inválido (abortando sem alterar): {}", "Invalid settings.json (left unchanged): {}", e))?;
         match parsed {
             Value::Object(map) => map,
-            _ => return Err("settings.json não é um objeto JSON.".to_string()),
+            _ => return Err(msg!("settings.json não é um objeto JSON.", "settings.json is not a JSON object.")),
         }
     } else {
         serde_json::Map::new()
@@ -159,7 +163,7 @@ pub fn install_integration(
     if let Some(existing_sl) = root_obj.get("statusLine").cloned() {
         if !is_tokenbar_statusline(&existing_sl) {
             let orig_json = serde_json::to_vec_pretty(&existing_sl)
-                .map_err(|e| format!("Falha ao serializar statusLine original: {}", e))?;
+                .map_err(|e| msg!("Falha ao serializar statusLine original: {}", "Could not serialize the original statusLine: {}", e))?;
             atomic_write_bytes(&data_dir.join(ORIGINAL_STATUSLINE_FILENAME), &orig_json)?;
 
             if let Some(cmd) = existing_sl.get("command").and_then(Value::as_str) {
@@ -183,7 +187,7 @@ pub fn install_integration(
     );
 
     let updated = serde_json::to_vec_pretty(&Value::Object(root_obj))
-        .map_err(|e| format!("Falha ao serializar settings.json: {}", e))?;
+        .map_err(|e| msg!("Falha ao serializar settings.json: {}", "Could not serialize settings.json: {}", e))?;
     atomic_write_bytes(&settings_path, &updated)?;
 
     Ok(detect_integration(claude_dir, data_dir))
@@ -196,38 +200,67 @@ pub fn uninstall_integration(
     let settings_path = claude_dir.join("settings.json");
     if settings_path.is_file() {
         let raw = fs::read_to_string(&settings_path)
-            .map_err(|e| format!("Falha ao ler {:?}: {}", settings_path, e))?;
+            .map_err(|e| msg!("Falha ao ler {:?}: {}", "Could not read {:?}: {}", settings_path, e))?;
         let parsed: Value = serde_json::from_str(&raw)
-            .map_err(|e| format!("settings.json inválido: {}", e))?;
+            .map_err(|e| msg!("settings.json inválido: {}", "Invalid settings.json: {}", e))?;
         let mut root_obj = match parsed {
             Value::Object(map) => map,
-            _ => return Err("settings.json não é um objeto JSON.".to_string()),
+            _ => return Err(msg!("settings.json não é um objeto JSON.", "settings.json is not a JSON object.")),
         };
 
-        let timestamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
-        let backup_path = claude_dir.join(format!("settings.json.tokenbar-backup-{}.json", timestamp));
-        let _ = fs::write(&backup_path, raw.as_bytes());
+        // Someone may have replaced our statusLine since: never overwrite theirs
+        if root_obj.get("statusLine").is_some_and(is_tokenbar_statusline) {
+            let timestamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+            let backup_path = claude_dir.join(format!("settings.json.tokenbar-backup-{}.json", timestamp));
+            let _ = fs::write(&backup_path, raw.as_bytes());
 
-        let orig_path = data_dir.join(ORIGINAL_STATUSLINE_FILENAME);
-        if orig_path.is_file() {
-            let orig_raw = fs::read_to_string(&orig_path)
-                .map_err(|e| format!("Falha ao ler backup do statusLine: {}", e))?;
-            let orig_val: Value = serde_json::from_str(&orig_raw)
-                .map_err(|e| format!("Backup do statusLine inválido: {}", e))?;
-            root_obj.insert("statusLine".to_string(), orig_val);
-            let _ = fs::remove_file(&orig_path);
-        } else if root_obj.get("statusLine").is_some_and(is_tokenbar_statusline) {
-            root_obj.remove("statusLine");
+            let orig_path = data_dir.join(ORIGINAL_STATUSLINE_FILENAME);
+            if orig_path.is_file() {
+                let orig_raw = fs::read_to_string(&orig_path)
+                    .map_err(|e| msg!("Falha ao ler backup do statusLine: {}", "Could not read the statusLine backup: {}", e))?;
+                let orig_val: Value = serde_json::from_str(&orig_raw)
+                    .map_err(|e| msg!("Backup do statusLine inválido: {}", "Invalid statusLine backup: {}", e))?;
+                root_obj.insert("statusLine".to_string(), orig_val);
+            } else {
+                root_obj.remove("statusLine");
+            }
+
+            let updated = serde_json::to_vec_pretty(&Value::Object(root_obj))
+                .map_err(|e| msg!("Falha ao serializar settings.json: {}", "Could not serialize settings.json: {}", e))?;
+            atomic_write_bytes(&settings_path, &updated)?;
         }
-
-        let updated = serde_json::to_vec_pretty(&Value::Object(root_obj))
-            .map_err(|e| format!("Falha ao serializar settings.json: {}", e))?;
-        atomic_write_bytes(&settings_path, &updated)?;
     }
 
+    let _ = fs::remove_file(data_dir.join(ORIGINAL_STATUSLINE_FILENAME));
     let _ = fs::remove_file(data_dir.join(CHAINED_COMMAND_FILENAME));
 
     Ok(detect_integration(claude_dir, data_dir))
+}
+
+/// Called by the uninstaller. Restores the original statusLine if the hook points at `app_exe`.
+pub fn disconnect_for_uninstall(claude_dir: &Path, data_dir: &Path, app_exe: &Path) -> Result<(), String> {
+    let status = detect_integration(claude_dir, data_dir);
+    let ours = format_hook_command(app_exe);
+    if !status.installed || !status.hook_path.eq_ignore_ascii_case(&ours) {
+        return Ok(());
+    }
+    uninstall_integration(claude_dir, data_dir)?;
+    atomic_write_bytes(&data_dir.join(RECONNECT_FILENAME), b"")
+}
+
+/// Manual upgrades run the old uninstaller first. If that just happened, connect again.
+pub fn reconnect_after_upgrade(
+    claude_dir: &Path,
+    data_dir: &Path,
+    app_exe: &Path,
+) -> Option<ClaudeIntegrationStatus> {
+    let marker = data_dir.join(RECONNECT_FILENAME);
+    let age = fs::metadata(&marker).ok()?.modified().ok()?.elapsed().unwrap_or_default();
+    let _ = fs::remove_file(&marker);
+    if age > RECONNECT_WINDOW {
+        return None;
+    }
+    install_integration(claude_dir, data_dir, app_exe).ok()
 }
 
 fn parse_claude_window(obj: &Value, id: &str, label: &str, window_minutes: u32, now: i64) -> Option<UsageWindow> {
@@ -258,7 +291,7 @@ pub fn parse_claude_statusline(
             ProviderId::Claude,
             enabled,
             ProviderStatus::Error,
-            Some("JSON inválido no statusLine do Claude.".to_string()),
+            Some(msg!("JSON inválido no statusLine do Claude.", "Invalid JSON in Claude's statusLine.")),
         );
     };
 
@@ -267,7 +300,7 @@ pub fn parse_claude_statusline(
             ProviderId::Claude,
             enabled,
             ProviderStatus::AwaitingData,
-            Some("Aguardando dados de limite no próximo prompt do Claude Code.".to_string()),
+            Some(msg!("Aguardando dados de limite no próximo prompt do Claude Code.", "Waiting for limit data from your next Claude Code prompt.")),
         );
     };
 
@@ -288,12 +321,12 @@ pub fn parse_claude_statusline(
             ProviderId::Claude,
             enabled,
             ProviderStatus::AwaitingData,
-            Some("Sem janelas de rate limit no último evento.".to_string()),
+            Some(msg!("Sem janelas de rate limit no último evento.", "No rate limit windows in the last event.")),
         );
     }
 
     let (critical_remaining, critical_window_label) = compute_critical(&windows, &[]);
-    let is_stale = (now - file_mtime_unix) > CLAUDE_STALE_SECONDS;
+    let is_stale = (now - file_mtime_unix) > STALE_SECONDS;
 
     ProviderSnapshot {
         id: ProviderId::Claude,
@@ -347,9 +380,8 @@ pub async fn poll_claude_plan(claude_exe: &Path) -> Option<String> {
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = tokio::time::timeout(Duration::from_secs(10), cmd.output())
-        .await
-        .ok()?
+    let output = output_with_timeout(&mut cmd, Duration::from_secs(10))
+        .await?
         .ok()?;
     if !output.status.success() {
         return None;
@@ -369,12 +401,12 @@ pub fn read_cached_statusline(
         let (status, msg) = if installed {
             (
                 ProviderStatus::AwaitingData,
-                Some("Conectado! Envie um prompt no Claude Code para receber a primeira leitura.".to_string()),
+                Some(msg!("Conectado! Envie um prompt no Claude Code para receber a primeira leitura.", "Connected! Send a prompt in Claude Code to get the first reading.")),
             )
         } else {
             (
                 ProviderStatus::NotConfigured,
-                Some("Integração não configurada. Use o botão de 1 clique abaixo.".to_string()),
+                Some(msg!("Integração não configurada. Use o botão de 1 clique abaixo.", "Integration not set up. Use the 1-click button below.")),
             )
         };
         return ProviderSnapshot::empty(ProviderId::Claude, enabled, status, msg);
@@ -385,7 +417,7 @@ pub fn read_cached_statusline(
             ProviderId::Claude,
             enabled,
             ProviderStatus::Error,
-            Some("Não foi possível ler claude-statusline.json.".to_string()),
+            Some(msg!("Não foi possível ler claude-statusline.json.", "Could not read claude-statusline.json.")),
         );
     };
     let mtime = fs::metadata(&path)
@@ -509,6 +541,55 @@ mod tests {
         .unwrap();
         assert_eq!(restored["statusLine"]["command"], original_cmd);
         assert_eq!(restored["hooks"], original_settings["hooks"]);
+    }
+
+    #[test]
+    fn uninstaller_restores_statusline_and_an_upgrade_reconnects() {
+        let tmp = tempdir().unwrap();
+        let claude_dir = tmp.path().join(".claude");
+        let data_dir = tmp.path().join("TokenBar");
+        let exe = tmp.path().join("tokenbar.exe");
+        let settings_path = claude_dir.join("settings.json");
+        fs::create_dir_all(&claude_dir).unwrap();
+        fs::write(&exe, b"MZ").unwrap();
+        fs::write(&settings_path, r#"{"statusLine":{"type":"command","command":"mine"}}"#).unwrap();
+        let command = || {
+            let raw = fs::read_to_string(&settings_path).unwrap();
+            serde_json::from_str::<Value>(&raw).unwrap()["statusLine"]["command"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        install_integration(&claude_dir, &data_dir, &exe).unwrap();
+
+        // Uninstalling another copy (e.g. portable vs. installed) changes nothing
+        disconnect_for_uninstall(&claude_dir, &data_dir, &tmp.path().join("other.exe")).unwrap();
+        assert!(command().contains(HOOK_ARG));
+
+        disconnect_for_uninstall(&claude_dir, &data_dir, &exe).unwrap();
+        assert_eq!(command(), "mine");
+
+        // The new version starts right after: connected again, still chained, only once
+        let status = reconnect_after_upgrade(&claude_dir, &data_dir, &exe).unwrap();
+        assert!(status.installed && status.chained_previous);
+        assert!(reconnect_after_upgrade(&claude_dir, &data_dir, &exe).is_none());
+    }
+
+    #[test]
+    fn restoring_keeps_a_statusline_set_by_someone_else() {
+        let tmp = tempdir().unwrap();
+        let claude_dir = tmp.path().join(".claude");
+        let data_dir = tmp.path().join("TokenBar");
+        let settings_path = claude_dir.join("settings.json");
+        fs::create_dir_all(&claude_dir).unwrap();
+        fs::create_dir_all(&data_dir).unwrap();
+        let newer = r#"{"statusLine":{"type":"command","command":"newer"}}"#;
+        fs::write(&settings_path, newer).unwrap();
+        fs::write(data_dir.join(ORIGINAL_STATUSLINE_FILENAME), r#"{"command":"old"}"#).unwrap();
+
+        uninstall_integration(&claude_dir, &data_dir).unwrap();
+        assert_eq!(fs::read_to_string(&settings_path).unwrap(), newer);
     }
 
     #[test]

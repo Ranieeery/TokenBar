@@ -1,6 +1,8 @@
+use crate::i18n::msg;
 use crate::models::{ProviderGroup, ProviderId, ProviderSnapshot, ProviderStatus, UsageWindow};
 use crate::providers::{
-    apply_auto_reset, compute_critical, find_exe_in_path, parse_timestamp_unix, CREATE_NO_WINDOW,
+    apply_auto_reset, compute_critical, find_exe_in_path, output_with_timeout, parse_timestamp_unix,
+    CREATE_NO_WINDOW,
 };
 use serde_json::Value;
 use std::env;
@@ -50,14 +52,14 @@ pub fn parse_agy_usage_json(
     enabled: bool,
 ) -> Result<ProviderSnapshot, String> {
     let val: Value = serde_json::from_str(raw)
-        .map_err(|e| format!("JSON inválido do agy usage: {}", e))?;
+        .map_err(|e| msg!("JSON inválido do agy usage: {}", "Invalid JSON from agy usage: {}", e))?;
 
     let groups_val = val
         .get("command")
         .and_then(|c| c.get("data"))
         .and_then(|d| d.get("groups"))
         .and_then(Value::as_array)
-        .ok_or_else(|| "Saída do agy usage sem command.data.groups.".to_string())?;
+        .ok_or_else(|| msg!("Saída do agy usage sem command.data.groups.", "agy usage output has no command.data.groups."))?;
 
     let mut groups = Vec::new();
     for g in groups_val {
@@ -113,7 +115,7 @@ pub fn parse_agy_usage_json(
     }
 
     if groups.is_empty() {
-        return Err("Nenhum grupo de uso retornado pelo agy usage.".to_string());
+        return Err(msg!("Nenhum grupo de uso retornado pelo agy usage.", "agy usage returned no usage groups."));
     }
 
     let (critical_remaining, critical_window_label) = compute_critical(&[], &groups);
@@ -149,10 +151,10 @@ async fn run_agy_command(agy_exe: &Path, args: &[&str]) -> Result<std::process::
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    tokio::time::timeout(Duration::from_secs(15), cmd.output())
+    output_with_timeout(&mut cmd, Duration::from_secs(15))
         .await
-        .map_err(|_| "Tempo esgotado executando agy usage --json.".to_string())?
-        .map_err(|e| format!("Falha ao executar agy.exe: {}", e))
+        .ok_or_else(|| msg!("Tempo esgotado executando agy usage --json.", "Timed out running agy usage --json."))?
+        .map_err(|e| msg!("Falha ao executar agy.exe: {}", "Could not run agy.exe: {}", e))
 }
 
 pub async fn poll_agy_usage(
@@ -175,7 +177,7 @@ pub async fn poll_agy_usage(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("agy usage falhou: {}", stderr.trim()));
+        return Err(msg!("agy usage falhou: {}", "agy usage failed: {}", stderr.trim()));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);

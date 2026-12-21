@@ -8,10 +8,10 @@ A lightweight **Windows 11** desktop app anchored to your taskbar that shows liv
 
 Zero OAuth token or cookie extraction — local and official paths only:
 
-- **Claude Code (`CLD`)** — Official `statusLine` hook bundled inside a **single binary** (`tokenbar.exe --claude-hook`, handled before Tauri/WebView2 starts). One-click setup in `Settings` creates an automatic backup of `~/.claude/settings.json`, preserves existing hooks, and chains any previous `statusLine` command via Git Bash. Reads your plan tier from `claude auth status` and includes an **opt-in** invisible **ConPTY `/usage` fallback** (disabled by default in `Settings`, no window, zero quota spent) so limits can also update when you use Claude Desktop.
+- **Claude Code (`CLD`)** — Official `statusLine` hook bundled inside a **single binary** (`tokenbar.exe --claude-hook`, handled before Tauri/WebView2 starts). One-click setup in `Settings` creates an automatic backup of `~/.claude/settings.json`, preserves existing hooks, and chains any previous `statusLine` command via Git Bash. The uninstaller restores your original `statusLine`. Reads your plan tier from `claude auth status` and includes an **opt-in** **`claude -p "/usage"` fallback** (disabled by default in `Settings`, no window, zero quota spent; turns itself off if a Claude Code version ever sends it to the model) so limits can also update when you use Claude Desktop.
 - **ChatGPT / Codex (`CDX`)** — Real-time watcher on the latest `rollout-*.jsonl` under `~/.codex/sessions/` (tail-read, skipping null windows) plus `codex.exe app-server` (`account/rateLimits/read` JSON-RPC) on startup, every 10 minutes, and on demand. Automatically discovers the `OpenAI.Codex_*` MSIX package via the Windows Registry or `codex.exe` on `PATH`.
 - **Antigravity (`AGY`)** — Calls `agy usage --json` every 5 minutes and on demand, displaying `Gemini` and `Claude / GPT` groups (`5h` and `7d`).
-- **OpenCode Go (`OPC`, optional / off by default)** — Official `GET https://opencode.ai/zen/go/v1/usage` endpoint using your OpenCode Go API key stored locally at `%LOCALAPPDATA%\TokenBar\opencode_key.txt` (`5h`, `7d`, and `30d` windows). *(Free-tier models use dynamic gateway limits with no percentage endpoint.)*
+- **OpenCode Go (`OPC`, optional / off by default)** — Official `GET https://opencode.ai/zen/go/v1/usage` endpoint using your OpenCode Go API key stored locally at `%LOCALAPPDATA%\TokenBar\opencode_key.dat`, encrypted for your Windows user (DPAPI) (`5h`, `7d`, and `30d` windows). *(Free-tier models use dynamic gateway limits with no percentage endpoint.)*
 
 ## Features
 
@@ -44,7 +44,7 @@ tokenbar/
 │   │   ├── hook_cli.rs         # `--claude-hook` CLI mode (no Tauri/WebView2 init)
 │   │   ├── i18n.rs             # Windows locale detection + localized tray/toast strings
 │   │   ├── models.rs           # Shared Rust models
-│   │   ├── providers/          # Claude (+ ConPTY fallback), Codex, Antigravity, OpenCode Go
+│   │   ├── providers/          # Claude (+ `/usage` fallback), Codex, Antigravity, OpenCode Go
 │   │   ├── tray.rs             # System Tray menu & live sync
 │   │   ├── updater.rs          # Lightweight GitHub Releases update checker
 │   │   └── win32/              # Win32 overlay, 60fps Auto-Hide, theme, fullscreen, RGBA icon

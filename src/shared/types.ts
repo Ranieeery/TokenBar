@@ -73,7 +73,7 @@ export interface AppSettings {
   notify_on_reset: boolean;
   notification_threshold: number;
   language: LanguagePreference;
-  claude_conpty_fallback: boolean;
+  claude_usage_fallback: boolean;
 }
 
 export interface SettingsPatch {
@@ -87,7 +87,7 @@ export interface SettingsPatch {
   notifications_enabled?: boolean;
   notify_on_reset?: boolean;
   language?: LanguagePreference;
-  claude_conpty_fallback?: boolean;
+  claude_usage_fallback?: boolean;
 }
 
 export interface MonitorInfo {
