@@ -4,6 +4,8 @@ export type TaskbarPosition = "left" | "right";
 export type MonitorMode = "primary" | "secondary" | "all";
 export type BarWindowMode = "auto" | "five_hour" | "seven_day";
 export type ThemeKind = "dark" | "light";
+export type LanguagePreference = "auto" | "en" | "pt_br";
+export type ResolvedLocale = "en" | "pt_br";
 
 export interface SystemTheme {
   app: ThemeKind;
@@ -70,6 +72,7 @@ export interface AppSettings {
   notifications_enabled: boolean;
   notify_on_reset: boolean;
   notification_threshold: number;
+  language: LanguagePreference;
 }
 
 export interface SettingsPatch {
@@ -82,6 +85,7 @@ export interface SettingsPatch {
   autostart_enabled?: boolean;
   notifications_enabled?: boolean;
   notify_on_reset?: boolean;
+  language?: LanguagePreference;
 }
 
 export interface MonitorInfo {
@@ -101,6 +105,7 @@ export interface AppSnapshot {
   opencode_configured: boolean;
   monitors: MonitorInfo[];
   theme: SystemTheme;
+  locale: ResolvedLocale;
   is_floating: boolean;
   refreshing: boolean;
 }

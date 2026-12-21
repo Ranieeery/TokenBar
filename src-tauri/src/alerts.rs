@@ -1,5 +1,6 @@
 use crate::config::{load_alert_state, save_alert_state, ArmedResetWindow, PersistedAlertState};
-use crate::models::{AppSettings, ProviderSnapshot, ProviderStatus, UsageWindow};
+use crate::i18n::{format_low_alert, format_reset_alert};
+use crate::models::{AppSettings, ProviderSnapshot, ProviderStatus, ResolvedLocale, UsageWindow};
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -23,6 +24,7 @@ impl AlertTracker {
         &mut self,
         providers: &[ProviderSnapshot],
         settings: &AppSettings,
+        locale: ResolvedLocale,
         data_dir: &Path,
     ) -> Vec<PendingAlert> {
         let mut to_notify = Vec::new();
@@ -45,16 +47,13 @@ impl AlertTracker {
                         dirty = true;
                         if settings.notifications_enabled && settings.notify_on_reset {
                             let pct = window.remaining_percent.round().clamp(0.0, 100.0) as i32;
-                            to_notify.push(PendingAlert {
-                                title: format!(
-                                    "TokenBar — {} ({}) resetado",
-                                    provider.display_name, display_label
-                                ),
-                                body: format!(
-                                    "O limite {} voltou para {}% restante.",
-                                    display_label, pct
-                                ),
-                            });
+                            let (title, body) = format_reset_alert(
+                                locale,
+                                &provider.display_name,
+                                &display_label,
+                                pct,
+                            );
+                            to_notify.push(PendingAlert { title, body });
                         }
                     }
 
@@ -109,15 +108,14 @@ impl AlertTracker {
                         dirty = true;
 
                         let pct = window.remaining_percent.round().clamp(0.0, 100.0) as i32;
-                        to_notify.push(PendingAlert {
-                            title: format!("TokenBar — {} em {}%", provider.display_name, pct),
-                            body: format!(
-                                "A janela {} atingiu {}% restante (alerta ≤ {}%).",
-                                display_label,
-                                pct,
-                                threshold.round() as i32
-                            ),
-                        });
+                        let (title, body) = format_low_alert(
+                            locale,
+                            &provider.display_name,
+                            &display_label,
+                            pct,
+                            threshold.round() as i32,
+                        );
+                        to_notify.push(PendingAlert { title, body });
                     }
                 }
             };
@@ -178,21 +176,21 @@ mod tests {
         let settings = AppSettings::default();
         let mut tracker = AlertTracker::load(tmp.path());
 
-        let first = tracker.evaluate(&[make_snap(14.0, Some(1000), false)], &settings, tmp.path());
+        let first = tracker.evaluate(&[make_snap(14.0, Some(1000), false)], &settings, ResolvedLocale::En, tmp.path());
         assert_eq!(first.len(), 1);
 
         // Same cycle -> deduplicated
-        let second = tracker.evaluate(&[make_snap(10.0, Some(1000), false)], &settings, tmp.path());
+        let second = tracker.evaluate(&[make_snap(10.0, Some(1000), false)], &settings, ResolvedLocale::En, tmp.path());
         assert!(second.is_empty());
 
         // New reset window -> fires again
-        let third = tracker.evaluate(&[make_snap(12.0, Some(2000), false)], &settings, tmp.path());
+        let third = tracker.evaluate(&[make_snap(12.0, Some(2000), false)], &settings, ResolvedLocale::En, tmp.path());
         assert_eq!(third.len(), 1);
 
         // Muted notifications -> suppressed
         let mut muted = settings.clone();
         muted.notifications_enabled = false;
-        let fourth = tracker.evaluate(&[make_snap(5.0, Some(3000), false)], &muted, tmp.path());
+        let fourth = tracker.evaluate(&[make_snap(5.0, Some(3000), false)], &muted, ResolvedLocale::En, tmp.path());
         assert!(fourth.is_empty());
     }
 
@@ -204,22 +202,22 @@ mod tests {
 
         // Fresh 100% never triggers recovery
         assert!(tracker
-            .evaluate(&[make_snap(100.0, None, false)], &settings, tmp.path())
+            .evaluate(&[make_snap(100.0, None, false)], &settings, ResolvedLocale::PtBr, tmp.path())
             .is_empty());
 
         // Cross <= 15% -> low alert + arms recovery
-        let low = tracker.evaluate(&[make_snap(0.0, Some(5000), false)], &settings, tmp.path());
+        let low = tracker.evaluate(&[make_snap(0.0, Some(5000), false)], &settings, ResolvedLocale::PtBr, tmp.path());
         assert_eq!(low.len(), 1);
 
         // Reload from disk -> armed state must survive restarts
         let mut reloaded = AlertTracker::load(tmp.path());
-        let recovery = reloaded.evaluate(&[make_snap(100.0, None, true)], &settings, tmp.path());
+        let recovery = reloaded.evaluate(&[make_snap(100.0, None, true)], &settings, ResolvedLocale::PtBr, tmp.path());
         assert_eq!(recovery.len(), 1);
         assert!(recovery[0].title.contains("resetado"));
 
         // One-shot: subsequent 100% evaluations do not re-fire
         assert!(reloaded
-            .evaluate(&[make_snap(100.0, None, true)], &settings, tmp.path())
+            .evaluate(&[make_snap(100.0, None, true)], &settings, ResolvedLocale::PtBr, tmp.path())
             .is_empty());
     }
 
@@ -230,8 +228,8 @@ mod tests {
         settings.notify_on_reset = false;
         let mut tracker = AlertTracker::load(tmp.path());
 
-        let _ = tracker.evaluate(&[make_snap(5.0, Some(5000), false)], &settings, tmp.path());
-        let recovery = tracker.evaluate(&[make_snap(100.0, None, true)], &settings, tmp.path());
+        let _ = tracker.evaluate(&[make_snap(5.0, Some(5000), false)], &settings, ResolvedLocale::En, tmp.path());
+        let recovery = tracker.evaluate(&[make_snap(100.0, None, true)], &settings, ResolvedLocale::En, tmp.path());
         assert!(recovery.is_empty());
     }
 }

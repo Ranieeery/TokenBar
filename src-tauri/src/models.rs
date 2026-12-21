@@ -144,6 +144,23 @@ pub struct SystemTheme {
     pub taskbar: ThemeKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguagePreference {
+    #[default]
+    Auto,
+    En,
+    PtBr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolvedLocale {
+    #[default]
+    En,
+    PtBr,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderToggles {
     pub claude: bool,
@@ -187,6 +204,7 @@ pub struct AppSettings {
     pub notifications_enabled: bool,
     pub notify_on_reset: bool,
     pub notification_threshold: f64,
+    pub language: LanguagePreference,
 }
 
 impl Default for AppSettings {
@@ -203,6 +221,7 @@ impl Default for AppSettings {
             notifications_enabled: true,
             notify_on_reset: true,
             notification_threshold: 15.0,
+            language: LanguagePreference::Auto,
         }
     }
 }
@@ -218,6 +237,7 @@ pub struct SettingsPatch {
     pub autostart_enabled: Option<bool>,
     pub notifications_enabled: Option<bool>,
     pub notify_on_reset: Option<bool>,
+    pub language: Option<LanguagePreference>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,6 +259,7 @@ pub struct AppSnapshot {
     pub opencode_configured: bool,
     pub monitors: Vec<MonitorInfo>,
     pub theme: SystemTheme,
+    pub locale: ResolvedLocale,
     pub is_floating: bool,
     pub refreshing: bool,
 }

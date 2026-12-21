@@ -10,11 +10,14 @@ import {
   formatShortClock,
   getLevel,
 } from "../shared/format";
+import { ui } from "../shared/i18n";
 import type {
   AppSnapshot,
   BarWindowMode,
+  LanguagePreference,
   MonitorMode,
   ProviderSnapshot,
+  ResolvedLocale,
   SettingsPatch,
   SystemTheme,
   TaskbarPosition,
@@ -35,6 +38,10 @@ let panelOrigin = "bottom-right";
 let isOpen = true;
 let banner: { text: string; kind: "ok" | "err" } | null = null;
 let bannerTimer: number | null = null;
+
+function currentLocale(): ResolvedLocale {
+  return snapshot?.locale ?? "en";
+}
 
 function showBanner(text: string, kind: "ok" | "err"): void {
   banner = { text, kind };
@@ -58,15 +65,18 @@ function getLatestUpdateUnix(snap: AppSnapshot): number | null {
   return latest;
 }
 
-function renderWindowRow(w: UsageWindow, nowUnix: number): string {
+function renderWindowRow(w: UsageWindow, nowUnix: number, locale: ResolvedLocale): string {
+  const s = ui(locale);
   const level = getLevel(w.remaining_percent);
   const pct = Math.max(0, Math.min(100, w.remaining_percent));
   const fillW = pct > 0 ? Math.max(pct, 2.5) : 0;
-  const rawReset = formatCountdown(w.resets_at_unix, nowUnix, w.auto_reset_applied);
-  const resetText =
-    w.auto_reset_applied || !w.resets_at_unix || rawReset === "Resetando…"
-      ? rawReset
-      : `em ${rawReset}`;
+  const rawReset = formatCountdown(w.resets_at_unix, nowUnix, w.auto_reset_applied, locale);
+  const isSpecial =
+    w.auto_reset_applied ||
+    !w.resets_at_unix ||
+    rawReset === "Resetting…" ||
+    rawReset === "Resetando…";
+  const resetText = isSpecial ? rawReset : s.resetPrefix(rawReset);
 
   return `
     <div class="window-row level-${level}">
@@ -84,18 +94,26 @@ function renderWindowRow(w: UsageWindow, nowUnix: number): string {
   `;
 }
 
-function formatProviderMeta(p: ProviderSnapshot, nowUnix: number): { html: string; stale: boolean } {
+function formatProviderMeta(
+  p: ProviderSnapshot,
+  nowUnix: number,
+  locale: ResolvedLocale,
+): { html: string; stale: boolean } {
+  const s = ui(locale);
   const plan = p.plan_type
     ? p.plan_type.charAt(0).toUpperCase() + p.plan_type.slice(1)
     : "";
   const ageTip = p.updated_at_unix
-    ? `Última leitura às ${formatShortClock(p.updated_at_unix)} (${formatRelativeAge(p.updated_at_unix, nowUnix)})`
+    ? s.lastReadTooltip(
+        formatShortClock(p.updated_at_unix, locale),
+        formatRelativeAge(p.updated_at_unix, nowUnix, locale),
+      )
     : "";
   const title = [plan, ageTip].filter(Boolean).join(" · ");
 
   if (p.status === "ok" && p.is_stale) {
     return {
-      html: `<span class="stale-indicator"></span><span title="${escapeHtml(title)}">${escapeHtml(formatRelativeAge(p.updated_at_unix, nowUnix))}</span>`,
+      html: `<span class="stale-indicator"></span><span title="${escapeHtml(title)}">${escapeHtml(formatRelativeAge(p.updated_at_unix, nowUnix, locale))}</span>`,
       stale: true,
     };
   }
@@ -108,34 +126,35 @@ function formatProviderMeta(p: ProviderSnapshot, nowUnix: number): { html: strin
   };
 }
 
-function renderProviderSection(p: ProviderSnapshot, snap: AppSnapshot, nowUnix: number): string {
+function renderProviderSection(
+  p: ProviderSnapshot,
+  snap: AppSnapshot,
+  nowUnix: number,
+  locale: ResolvedLocale,
+): string {
+  const s = ui(locale);
   const needsClaudeSetup =
     p.id === "claude" && !snap.claude_integration.installed && p.status !== "ok";
   const needsOpencodeSetup =
     p.id === "opencode" && !snap.opencode_configured && p.status !== "ok";
   const meta =
     !needsClaudeSetup && !needsOpencodeSetup
-      ? formatProviderMeta(p, nowUnix)
+      ? formatProviderMeta(p, nowUnix, locale)
       : { html: "", stale: false };
 
   let contentHtml = "";
   if (needsClaudeSetup) {
     contentHtml = `
-      <div class="inline-note">
-        Integração oficial via <code>statusLine</code>. Faz backup automático do
-        <code>settings.json</code> e preserva seus hooks existentes.
-      </div>
+      <div class="inline-note">${s.claudeSetupNote}</div>
       <button class="btn-accent" data-action="install-claude">
-        Configurar Claude Code
+        ${escapeHtml(s.claudeSetupBtn)}
       </button>
     `;
   } else if (needsOpencodeSetup) {
     contentHtml = `
-      <div class="inline-note">
-        Cole sua API key oficial do OpenCode Go em Ajustes para acompanhar cotas <code>5h</code>, <code>7d</code> e <code>30d</code>.
-      </div>
+      <div class="inline-note">${s.opencodeCardNote}</div>
       <button class="btn-standard" data-action="open-settings">
-        Configurar OpenCode Go
+        ${escapeHtml(s.opencodeCardBtn)}
       </button>
     `;
   } else if (p.status === "ok") {
@@ -148,7 +167,7 @@ function renderProviderSection(p: ProviderSnapshot, snap: AppSnapshot, nowUnix: 
               <div class="subgroup">
                 <div class="subgroup-label">${escapeHtml(g.short_name)}</div>
                 <div class="window-list">
-                  ${g.windows.map((w) => renderWindowRow(w, nowUnix)).join("")}
+                  ${g.windows.map((w) => renderWindowRow(w, nowUnix, locale)).join("")}
                 </div>
               </div>
             `,
@@ -157,11 +176,11 @@ function renderProviderSection(p: ProviderSnapshot, snap: AppSnapshot, nowUnix: 
         </div>
       `;
     } else {
-      contentHtml = `<div class="window-list">${p.windows.map((w) => renderWindowRow(w, nowUnix)).join("")}</div>`;
+      contentHtml = `<div class="window-list">${p.windows.map((w) => renderWindowRow(w, nowUnix, locale)).join("")}</div>`;
     }
   } else {
     const cls = p.status === "error" ? "inline-note error" : "inline-note";
-    contentHtml = `<div class="${cls}">${escapeHtml(p.status_message ?? "Aguardando primeira leitura…")}</div>`;
+    contentHtml = `<div class="${cls}">${escapeHtml(p.status_message ?? s.awaitingFirstRead)}</div>`;
   }
 
   return `
@@ -175,36 +194,38 @@ function renderProviderSection(p: ProviderSnapshot, snap: AppSnapshot, nowUnix: 
   `;
 }
 
-function renderUsageView(snap: AppSnapshot): string {
+function renderUsageView(snap: AppSnapshot, locale: ResolvedLocale): string {
+  const s = ui(locale);
   const nowUnix = Math.floor(Date.now() / 1000);
   const enabled = snap.providers.filter((p) => p.enabled);
 
   if (enabled.length === 0) {
     return `
       <div class="empty-state">
-        <p>Nenhum provedor ativo no momento.</p>
-        <button class="btn-standard" data-action="open-settings">Abrir Ajustes</button>
+        <p>${escapeHtml(s.noActiveProviders)}</p>
+        <button class="btn-standard" data-action="open-settings">${escapeHtml(s.openSettings)}</button>
       </div>
     `;
   }
 
-  return enabled.map((p) => renderProviderSection(p, snap, nowUnix)).join("");
+  return enabled.map((p) => renderProviderSection(p, snap, nowUnix, locale)).join("");
 }
 
-function renderSettingsView(snap: AppSnapshot): string {
-  const s = snap.settings;
+function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
+  const t = ui(locale);
+  const st = snap.settings;
   const ci = snap.claude_integration;
   const hasSecondary = snap.monitors.length > 1;
 
   const claudeStatus = ci.installed
     ? ci.chained_previous
-      ? "Conectado (encadeado com statusLine anterior)"
-      : "Conectado"
-    : "Não configurado";
+      ? t.claudeConnectedChained
+      : t.claudeConnected
+    : t.claudeNotConfigured;
 
   return `
     <section class="settings-group">
-      <div class="settings-heading">Provedores ativos</div>
+      <div class="settings-heading">${escapeHtml(t.activeProviders)}</div>
       ${snap.providers
         .map(
           (p) => `
@@ -212,7 +233,7 @@ function renderSettingsView(snap: AppSnapshot): string {
             <div class="setting-label">
               <strong>${escapeHtml(p.display_name)}</strong>
             </div>
-            <label class="win-switch" title="${p.enabled ? "Ocultar e pausar" : "Ativar provedor"}">
+            <label class="win-switch" title="${escapeHtml(p.enabled ? t.hideAndPause : t.enableProvider)}">
               <input type="checkbox" data-toggle-provider="${p.id}" ${p.enabled ? "checked" : ""} />
               <span class="win-switch-track"></span>
             </label>
@@ -223,46 +244,46 @@ function renderSettingsView(snap: AppSnapshot): string {
     </section>
 
     <section class="settings-group">
-      <div class="settings-heading">Barra de tarefas</div>
+      <div class="settings-heading">${escapeHtml(t.taskbarSection)}</div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Posição</strong>
+          <strong>${escapeHtml(t.position)}</strong>
         </div>
         <div class="seg-control">
-          <button class="seg-opt${s.taskbar_position === "left" ? " active" : ""}" data-position="left">Esquerda</button>
-          <button class="seg-opt${s.taskbar_position === "right" ? " active" : ""}" data-position="right">Direita</button>
+          <button class="seg-opt${st.taskbar_position === "left" ? " active" : ""}" data-position="left">${escapeHtml(t.left)}</button>
+          <button class="seg-opt${st.taskbar_position === "right" ? " active" : ""}" data-position="right">${escapeHtml(t.right)}</button>
         </div>
       </div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Janela na barra</strong>
-          <small>Se 7d zerar, exibe 0% até o reset</small>
+          <strong>${escapeHtml(t.barWindow)}</strong>
+          <small>${escapeHtml(t.barWindowSub)}</small>
         </div>
         <div class="seg-control">
-          <button class="seg-opt${s.bar_window_mode === "auto" ? " active" : ""}" data-bar-mode="auto">Auto</button>
-          <button class="seg-opt${s.bar_window_mode === "five_hour" ? " active" : ""}" data-bar-mode="five_hour">5h</button>
-          <button class="seg-opt${s.bar_window_mode === "seven_day" ? " active" : ""}" data-bar-mode="seven_day">7d</button>
+          <button class="seg-opt${st.bar_window_mode === "auto" ? " active" : ""}" data-bar-mode="auto">Auto</button>
+          <button class="seg-opt${st.bar_window_mode === "five_hour" ? " active" : ""}" data-bar-mode="five_hour">5h</button>
+          <button class="seg-opt${st.bar_window_mode === "seven_day" ? " active" : ""}" data-bar-mode="seven_day">7d</button>
         </div>
       </div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Offset horizontal</strong>
-          <small>±4 px (Shift: 1 px · Ctrl: 16 px)</small>
+          <strong>${escapeHtml(t.horizontalOffset)}</strong>
+          <small>${escapeHtml(t.offsetSub)}</small>
         </div>
         <div class="stepper-row">
           <button
-            class="icon-action stepper-reset${s.offset_x === 0 ? " is-hidden" : ""}"
+            class="icon-action stepper-reset${st.offset_x === 0 ? " is-hidden" : ""}"
             id="offset-reset"
-            title="Zerar offset (0 px)"
-            aria-label="Zerar offset"
+            title="${escapeHtml(t.resetOffset)}"
+            aria-label="${escapeHtml(t.resetOffset)}"
           >
             ${ICON_REFRESH}
           </button>
           <div class="stepper">
-            <button class="stepper-btn" id="offset-dec" title="Diminuir offset" aria-label="Diminuir offset">−</button>
+            <button class="stepper-btn" id="offset-dec" title="${escapeHtml(t.decOffset)}" aria-label="${escapeHtml(t.decOffset)}">−</button>
             <span class="stepper-value">
               <input
                 type="number"
@@ -270,110 +291,117 @@ function renderSettingsView(snap: AppSnapshot): string {
                 id="offset-input"
                 min="-800"
                 max="800"
-                value="${s.offset_x}"
-                aria-label="Offset horizontal em pixels"
+                value="${st.offset_x}"
+                aria-label="${escapeHtml(t.offsetAria)}"
               />
               <span class="stepper-unit">px</span>
             </span>
-            <button class="stepper-btn" id="offset-inc" title="Aumentar offset" aria-label="Aumentar offset">+</button>
+            <button class="stepper-btn" id="offset-inc" title="${escapeHtml(t.incOffset)}" aria-label="${escapeHtml(t.incOffset)}">+</button>
           </div>
         </div>
       </div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Monitor</strong>
-          <small>${snap.monitors.length} detectado(s)</small>
+          <strong>${escapeHtml(t.monitor)}</strong>
+          <small>${escapeHtml(t.monitorsDetected(snap.monitors.length))}</small>
         </div>
         <select class="select-input" id="monitor-select">
-          <option value="primary"${s.monitor_mode === "primary" ? " selected" : ""}>Principal</option>
-          <option value="secondary"${s.monitor_mode === "secondary" ? " selected" : ""}${!hasSecondary ? " disabled" : ""}>Secundário</option>
-          <option value="all"${s.monitor_mode === "all" ? " selected" : ""}${!hasSecondary ? " disabled" : ""}>Ambos</option>
+          <option value="primary"${st.monitor_mode === "primary" ? " selected" : ""}>${escapeHtml(t.monitorPrimary)}</option>
+          <option value="secondary"${st.monitor_mode === "secondary" ? " selected" : ""}${!hasSecondary ? " disabled" : ""}>${escapeHtml(t.monitorSecondary)}</option>
+          <option value="all"${st.monitor_mode === "all" ? " selected" : ""}${!hasSecondary ? " disabled" : ""}>${escapeHtml(t.monitorAll)}</option>
         </select>
       </div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Sempre visível</strong>
-          <small>Ignora Auto-Hide (oculta em tela cheia)</small>
+          <strong>${escapeHtml(t.alwaysVisible)}</strong>
+          <small>${escapeHtml(t.alwaysVisibleSub)}</small>
         </div>
         <label class="win-switch">
-          <input type="checkbox" id="always-visible-toggle" ${s.always_visible ? "checked" : ""} />
+          <input type="checkbox" id="always-visible-toggle" ${st.always_visible ? "checked" : ""} />
           <span class="win-switch-track"></span>
         </label>
       </div>
     </section>
 
     <section class="settings-group">
-      <div class="settings-heading">Sistema e alertas</div>
+      <div class="settings-heading">${escapeHtml(t.systemSection)}</div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Iniciar com o Windows</strong>
+          <strong>${escapeHtml(t.language)}</strong>
+        </div>
+        <select class="select-input" id="language-select">
+          <option value="auto"${st.language === "auto" ? " selected" : ""}>${escapeHtml(t.languageAuto)}</option>
+          <option value="en"${st.language === "en" ? " selected" : ""}>English</option>
+          <option value="pt_br"${st.language === "pt_br" ? " selected" : ""}>Português (BR)</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>${escapeHtml(t.startWithWindows)}</strong>
         </div>
         <label class="win-switch">
-          <input type="checkbox" id="autostart-toggle" ${s.autostart_enabled ? "checked" : ""} />
+          <input type="checkbox" id="autostart-toggle" ${st.autostart_enabled ? "checked" : ""} />
           <span class="win-switch-track"></span>
         </label>
       </div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Alerta de limite baixo (≤ ${Math.round(s.notification_threshold)}%)</strong>
+          <strong>${escapeHtml(t.lowAlert(Math.round(st.notification_threshold)))}</strong>
         </div>
         <label class="win-switch">
-          <input type="checkbox" id="notifications-toggle" ${s.notifications_enabled ? "checked" : ""} />
+          <input type="checkbox" id="notifications-toggle" ${st.notifications_enabled ? "checked" : ""} />
           <span class="win-switch-track"></span>
         </label>
       </div>
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Avisar quando o limite voltar</strong>
-          <small>Toast único após resetar 5h ou 7d</small>
+          <strong>${escapeHtml(t.resetAlert)}</strong>
+          <small>${escapeHtml(t.resetAlertSub)}</small>
         </div>
         <label class="win-switch">
-          <input type="checkbox" id="notify-reset-toggle" ${s.notify_on_reset ? "checked" : ""} />
+          <input type="checkbox" id="notify-reset-toggle" ${st.notify_on_reset ? "checked" : ""} />
           <span class="win-switch-track"></span>
         </label>
       </div>
     </section>
 
     <section class="settings-group">
-      <div class="settings-heading">Integração Claude Code</div>
+      <div class="settings-heading">${escapeHtml(t.claudeIntegration)}</div>
       <div class="inline-note">${escapeHtml(claudeStatus)}</div>
       ${ci.last_backup_path ? `<div class="path-chip">${escapeHtml(ci.last_backup_path)}</div>` : ""}
       <div class="btn-row">
         ${
           ci.installed
-            ? `<button class="btn-standard" data-action="install-claude">Reconfigurar</button>
-               <button class="btn-standard" data-action="uninstall-claude">Restaurar original</button>`
-            : `<button class="btn-accent" data-action="install-claude">Configurar Claude Code</button>`
+            ? `<button class="btn-standard" data-action="install-claude">${escapeHtml(t.reconfigure)}</button>
+               <button class="btn-standard" data-action="uninstall-claude">${escapeHtml(t.restoreOriginal)}</button>`
+            : `<button class="btn-accent" data-action="install-claude">${escapeHtml(t.claudeSetupBtn)}</button>`
         }
       </div>
     </section>
 
     <section class="settings-group">
-      <div class="settings-heading">OpenCode Go (opcional)</div>
+      <div class="settings-heading">${escapeHtml(t.opencodeSection)}</div>
       <div class="inline-note">
-        ${
-          snap.opencode_configured
-            ? "Chave salva localmente em %LOCALAPPDATA%\\TokenBar."
-            : "Cole sua API key oficial do OpenCode Go (planos Free não possuem cota fixa)."
-        }
+        ${escapeHtml(snap.opencode_configured ? t.opencodeSavedNote : t.opencodeEmptyNote)}
       </div>
       <input
         type="password"
         class="text-input"
         id="opencode-key-input"
-        placeholder="${snap.opencode_configured ? "Nova chave para substituir…" : "sk-…"}"
+        placeholder="${escapeHtml(snap.opencode_configured ? t.opencodePlaceholderReplace : t.opencodePlaceholderNew)}"
         autocomplete="off"
       />
       <div class="btn-row">
-        <button class="btn-accent" id="opencode-save-btn">Salvar chave</button>
+        <button class="btn-accent" id="opencode-save-btn">${escapeHtml(t.saveKey)}</button>
         ${
           snap.opencode_configured
-            ? `<button class="btn-standard" id="opencode-clear-btn">Remover</button>`
+            ? `<button class="btn-standard" id="opencode-clear-btn">${escapeHtml(t.remove)}</button>`
             : ""
         }
       </div>
@@ -382,6 +410,10 @@ function renderSettingsView(snap: AppSnapshot): string {
 }
 
 function render(): void {
+  const locale = currentLocale();
+  const t = ui(locale);
+  document.documentElement.lang = t.htmlLang;
+
   const sameView = lastRenderedView === activeView;
   const prevScroll = sameView
     ? (root.querySelector<HTMLElement>(".panel-scroll")?.scrollTop ?? 0)
@@ -399,17 +431,19 @@ function render(): void {
   const alwaysVisible = snapshot?.settings.always_visible ?? false;
 
   const latestTs = snapshot ? getLatestUpdateUnix(snapshot) : null;
-  const headerMeta = latestTs ? `Atualizado ${formatRelativeAge(latestTs, nowUnix)}` : "";
+  const headerMeta = latestTs
+    ? `${t.updatedPrefix} ${formatRelativeAge(latestTs, nowUnix, locale)}`
+    : "";
 
   const headerHtml =
     activeView === "settings"
       ? `
         <header class="panel-header">
           <div class="header-left">
-            <button class="icon-action" id="back-btn" title="Voltar" aria-label="Voltar">
+            <button class="icon-action" id="back-btn" title="${escapeHtml(t.back)}" aria-label="${escapeHtml(t.back)}">
               ${ICON_BACK}
             </button>
-            <span class="panel-title">Ajustes</span>
+            <span class="panel-title">${escapeHtml(t.settings)}</span>
           </div>
         </header>
       `
@@ -419,7 +453,7 @@ function render(): void {
             <span class="panel-title">TokenBar</span>
             ${headerMeta ? `<span class="header-meta tabular">${escapeHtml(headerMeta)}</span>` : ""}
           </div>
-          <button class="icon-action${refreshing ? " spinning" : ""}" id="refresh-btn" ${refreshing ? "disabled" : ""} title="Atualizar agora" aria-label="Atualizar agora">
+          <button class="icon-action${refreshing ? " spinning" : ""}" id="refresh-btn" ${refreshing ? "disabled" : ""} title="${escapeHtml(t.refreshNow)}" aria-label="${escapeHtml(t.refreshNow)}">
             ${ICON_REFRESH}
           </button>
         </header>
@@ -427,9 +461,9 @@ function render(): void {
 
   const bodyContent = snapshot
     ? activeView === "usage"
-      ? renderUsageView(snapshot)
-      : renderSettingsView(snapshot)
-    : `<div class="empty-state"><p>Carregando dados…</p></div>`;
+      ? renderUsageView(snapshot, locale)
+      : renderSettingsView(snapshot, locale)
+    : `<div class="empty-state"><p>${escapeHtml(t.loading)}</p></div>`;
 
   const bannerHtml = banner
     ? `<div class="toast-banner${banner.kind === "ok" ? " ok" : ""}">${escapeHtml(banner.text)}</div>`
@@ -437,16 +471,16 @@ function render(): void {
 
   const footerHtml = `
     <footer class="panel-footer">
-      <div class="seg-control" title="Janela exibida na barra (se 7d zerar, mostra 0% até o reset)">
+      <div class="seg-control" title="${escapeHtml(t.barModeTip)}">
         <button class="seg-opt${barMode === "auto" ? " active" : ""}" data-bar-mode="auto">Auto</button>
         <button class="seg-opt${barMode === "five_hour" ? " active" : ""}" data-bar-mode="five_hour">5h</button>
         <button class="seg-opt${barMode === "seven_day" ? " active" : ""}" data-bar-mode="seven_day">7d</button>
       </div>
       <div class="footer-tools">
-        <button class="icon-action${alwaysVisible ? " is-active" : ""}" id="pin-btn" title="Sempre visível (ignorar Auto-Hide)" aria-label="Sempre visível" aria-pressed="${alwaysVisible}">
+        <button class="icon-action${alwaysVisible ? " is-active" : ""}" id="pin-btn" title="${escapeHtml(t.alwaysVisibleTip)}" aria-label="${escapeHtml(t.alwaysVisible)}" aria-pressed="${alwaysVisible}">
           ${ICON_PIN}
         </button>
-        <button class="icon-action${activeView === "settings" ? " is-active" : ""}" id="settings-btn" title="Ajustes" aria-label="Ajustes" aria-pressed="${activeView === "settings"}">
+        <button class="icon-action${activeView === "settings" ? " is-active" : ""}" id="settings-btn" title="${escapeHtml(t.settings)}" aria-label="${escapeHtml(t.settings)}" aria-pressed="${activeView === "settings"}">
           ${ICON_SETTINGS}
         </button>
       </div>
@@ -488,7 +522,7 @@ async function applySettings(patch: SettingsPatch): Promise<void> {
     snapshot = await invoke<AppSnapshot>("update_settings", { patch });
     render();
   } catch (err) {
-    showBanner(`Erro ao salvar ajuste: ${String(err)}`, "err");
+    showBanner(ui(currentLocale()).saveError(String(err)), "err");
   }
 }
 
@@ -518,7 +552,7 @@ function bindEvents(): void {
       snapshot = await invoke<AppSnapshot>("refresh_now");
       render();
     } catch (err) {
-      showBanner(`Erro ao atualizar: ${String(err)}`, "err");
+      showBanner(ui(currentLocale()).refreshError(String(err)), "err");
     }
   });
 
@@ -535,7 +569,7 @@ function bindEvents(): void {
     btn.addEventListener("click", async () => {
       try {
         snapshot = await invoke<AppSnapshot>("install_claude_hook");
-        showBanner("Claude Code configurado! Backup salvo em ~/.claude.", "ok");
+        showBanner(ui(currentLocale()).claudeInstalledToast, "ok");
       } catch (err) {
         showBanner(String(err), "err");
       }
@@ -546,7 +580,7 @@ function bindEvents(): void {
     btn.addEventListener("click", async () => {
       try {
         snapshot = await invoke<AppSnapshot>("uninstall_claude_hook");
-        showBanner("statusLine original do Claude Code restaurado.", "ok");
+        showBanner(ui(currentLocale()).claudeRestoredToast, "ok");
       } catch (err) {
         showBanner(String(err), "err");
       }
@@ -613,6 +647,11 @@ function bindEvents(): void {
     void applySettings({ monitor_mode: monitorSelect.value as MonitorMode });
   });
 
+  const languageSelect = root.querySelector<HTMLSelectElement>("#language-select");
+  languageSelect?.addEventListener("change", () => {
+    void applySettings({ language: languageSelect.value as LanguagePreference });
+  });
+
   const alwaysVisibleToggle = root.querySelector<HTMLInputElement>("#always-visible-toggle");
   alwaysVisibleToggle?.addEventListener("change", () => {
     void applySettings({ always_visible: alwaysVisibleToggle.checked });
@@ -637,12 +676,12 @@ function bindEvents(): void {
   root.querySelector<HTMLButtonElement>("#opencode-save-btn")?.addEventListener("click", async () => {
     const key = opencodeInput?.value.trim() ?? "";
     if (!key) {
-      showBanner("Cole uma API key válida do OpenCode Go.", "err");
+      showBanner(ui(currentLocale()).opencodeInvalidToast, "err");
       return;
     }
     try {
       snapshot = await invoke<AppSnapshot>("set_opencode_api_key", { key });
-      showBanner("Chave do OpenCode Go salva e ativada.", "ok");
+      showBanner(ui(currentLocale()).opencodeSavedToast, "ok");
     } catch (err) {
       showBanner(String(err), "err");
     }
@@ -650,7 +689,7 @@ function bindEvents(): void {
   root.querySelector<HTMLButtonElement>("#opencode-clear-btn")?.addEventListener("click", async () => {
     try {
       snapshot = await invoke<AppSnapshot>("clear_opencode_api_key");
-      showBanner("Chave do OpenCode Go removida.", "ok");
+      showBanner(ui(currentLocale()).opencodeRemovedToast, "ok");
     } catch (err) {
       showBanner(String(err), "err");
     }

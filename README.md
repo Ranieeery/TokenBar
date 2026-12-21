@@ -1,82 +1,81 @@
 # TokenBar
 
-App desktop leve para **Windows 11** que fica ancorado na barra de tarefas mostrando os limites de uso (**% restante**) das suas IAs, com ícone dinâmico na bandeja (System Tray) e painel detalhado estilo Quick Settings ao clicar.
+A lightweight **Windows 11** desktop app anchored to your taskbar that shows live AI usage limits (**remaining %**), complete with a dynamic System Tray icon and a native Quick Settings–style flyout panel.
 
-> Baixe a última versão na página de [Releases](https://github.com/Ranieeery/tokenbar/releases) (`setup.exe` recomendado ou `portable.exe`).
+> Download the latest build from [GitHub Releases](https://github.com/Ranieeery/tokenbar/releases) (`setup.exe` recommended or `portable.exe`).
 
-## Provedores suportados (v0.1.0)
+## Supported providers
 
-Zero extração de tokens OAuth ou cookies — apenas caminhos locais e oficiais:
+Zero OAuth token or cookie extraction — local and official paths only:
 
-- **Claude Code (`CLD`)** — Hook oficial `statusLine` em **binário único** (`tokenbar.exe --claude-hook`, interceptado antes do Tauri/WebView2). O botão de 1 clique em `Ajustes` faz backup automático de `~/.claude/settings.json`, preserva todos os hooks existentes (como Orca) e encadeia qualquer `statusLine` anterior via Git Bash. Também exibe o plano oficial via `claude auth status` e possui **fallback invisível ConPTY `/usage`** (sem abrir janela e sem gastar cota) para atualizar limites mesmo usando apenas o Claude Desktop.
-- **ChatGPT / Codex (`CDX`)** — Watcher em tempo real no `rollout-*.jsonl` mais recente em `~/.codex/sessions/` (lendo apenas o trecho final do arquivo e filtrando janelas não-nulas) + `codex.exe app-server` (JSON-RPC `account/rateLimits/read`) ao iniciar, a cada 10 min e sob demanda. Descoberta automática do pacote MSIX `OpenAI.Codex_*` via registro ou `codex.exe` no `PATH`.
-- **Antigravity (`AGY`)** — `agy usage --json` a cada 5 min e sob demanda, exibindo grupos `Gemini` e `Claude / GPT` (`5h` e `7d`).
-- **OpenCode Go (`OPC`, opcional / desligado por padrão)** — API oficial `GET https://opencode.ai/zen/go/v1/usage` com sua API key do OpenCode Go salva localmente em `%LOCALAPPDATA%\TokenBar\opencode_key.txt` (cotas `5h`, `7d` e `30d`). *(Planos Free usam limites dinâmicos sem endpoint de porcentagem.)*
+- **Claude Code (`CLD`)** — Official `statusLine` hook bundled inside a **single binary** (`tokenbar.exe --claude-hook`, handled before Tauri/WebView2 starts). One-click setup in `Settings` creates an automatic backup of `~/.claude/settings.json`, preserves existing hooks, and chains any previous `statusLine` command via Git Bash. Reads your plan tier from `claude auth status` and includes an invisible **ConPTY `/usage` fallback** (no window, zero quota spent) so limits still update when you use Claude Desktop.
+- **ChatGPT / Codex (`CDX`)** — Real-time watcher on the latest `rollout-*.jsonl` under `~/.codex/sessions/` (tail-read, skipping null windows) plus `codex.exe app-server` (`account/rateLimits/read` JSON-RPC) on startup, every 10 minutes, and on demand. Automatically discovers the `OpenAI.Codex_*` MSIX package via the Windows Registry or `codex.exe` on `PATH`.
+- **Antigravity (`AGY`)** — Calls `agy usage --json` every 5 minutes and on demand, displaying `Gemini` and `Claude / GPT` groups (`5h` and `7d`).
+- **OpenCode Go (`OPC`, optional / off by default)** — Official `GET https://opencode.ai/zen/go/v1/usage` endpoint using your OpenCode Go API key stored locally at `%LOCALAPPDATA%\TokenBar\opencode_key.txt` (`5h`, `7d`, and `30d` windows). *(Free-tier models use dynamic gateway limits with no percentage endpoint.)*
 
-## Recursos
+## Features
 
-- **Visual Windows 11 Fluent / WinUI 3** com **Acrylic nativo do DWM** e **Modo Claro/Escuro automático** (`AppsUseLightTheme` no painel e `SystemUsesLightTheme` na barra e no ícone do tray), alternando ao vivo sem reiniciar.
-- **Auto-Hide sincronizado (~60 FPS)** via `SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE)` + fade/slide de 95 ms, com modo **Sempre visível** em pill flutuante quando a barra recolhe.
-- **Z-order inteligente**: acompanha a taskbar sem ficar acima da Ferramenta de Captura (`Win+Shift+S`), Menu Iniciar ou apps em tela cheia.
-- **Seletor `Auto / 5h / 7d`** no footer do painel e no tray: se `7d` (ou `30d`) chegar a `0%`, a barra trava em `0%` até o reset.
-- **Crescimento direcional**: ancorado à esquerda cresce para a direita; ancorado à direita cresce para a esquerda. Inclui stepper preciso de offset (`±4 px`, `Shift: 1 px`, `Ctrl: 16 px`).
-- **Multi-monitor**: `Principal`, `Secundário` ou `Ambos`.
-- **Toggles individuais por provedor** no tray e em `Ajustes` (ocultam o chip e pausam a coleta).
-- **Iniciar com o Windows** ativado por padrão (`HKCU\...\Run`).
-- **Alertas discretos (Toast)**: 1 aviso ao cruzar `≤ 15%` restante e 1 aviso opcional quando uma janela esgotada reseta.
+- **Native Windows 11 Fluent / WinUI 3 UI** with **DWM Acrylic backdrop** and **automatic Light/Dark Mode** (`AppsUseLightTheme` for the panel, `SystemUsesLightTheme` for the taskbar widget and tray icon), switching live without restarting.
+- **Automatic EN / PT-BR localization** based on your Windows locale, with a manual `Language` selector (`Auto`, `English`, `Português (BR)`) in `Settings`.
+- **60 FPS Auto-Hide sync** via `SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE)` + 95 ms fade/slide, plus an **Always visible** floating pill toggle.
+- **Smart Z-order**: stays right above the taskbar without climbing over Snipping Tool (`Win+Shift+S`), Start Menu, or fullscreen apps.
+- **`Auto / 5h / 7d` bar window selector**: if `7d` (or `30d`) hits `0%`, the bar overrides to `0%` until reset.
+- **Directional growth**: anchored left grows right; anchored right grows left. Includes a precision offset stepper (`±4 px`, `Shift: 1 px`, `Ctrl: 16 px`).
+- **Multi-monitor**: `Primary`, `Secondary`, or `Both`.
+- **Per-provider toggles** in the tray menu and `Settings` (hides the chip and pauses polling).
+- **Start with Windows** enabled by default (`HKCU\...\Run`).
+- **Toast alerts**: one-time alert at `≤ 15%` remaining and optional reset-recovery toast when an exhausted window resets.
 
-## Estrutura do repositório
+## Repository layout
 
 ```text
 tokenbar/
-├── Cargo.toml                  # Workspace Cargo
+├── Cargo.toml                  # Cargo workspace
 ├── src/
-│   ├── shared/                 # Tipos TS, formatadores e tokens CSS Fluent (Dark & Light)
-│   ├── widget/                 # Overlay compacto (1 a 4 chips)
-│   └── panel/                  # Flyout WinUI 3 (Uso / Ajustes)
+│   ├── shared/                 # TS types, i18n, formatters, WinUI 3 tokens (Dark & Light)
+│   ├── widget/                 # Compact taskbar overlay (1–4 chips)
+│   └── panel/                  # WinUI 3 flyout (Usage / Settings)
 ├── src-tauri/
 │   ├── src/
-│   │   ├── alerts.rs           # Alertas Toast <= 15% e recuperação pós-reset
-│   │   ├── commands.rs         # Orquestração, estado e comandos IPC
-│   │   ├── config.rs           # Persistência em %LOCALAPPDATA%\TokenBar
-│   │   ├── hook_cli.rs         # Modo CLI `--claude-hook` (zero Tauri/WebView2)
-│   │   ├── models.rs           # Modelos compartilhados
-│   │   ├── providers/          # Claude (+ ConPTY fallback), Codex, Antigravity e OpenCode Go
-│   │   ├── tray.rs             # Menu de contexto e sync do tray
-│   │   └── win32/              # Overlay Win32, Auto-Hide 60fps, tema, fullscreen e ícone RGBA
-│   └── icons/                  # Ícones gerados via scripts/generate-icons.ts
+│   │   ├── alerts.rs           # Low-quota (<= 15%) & reset-recovery Toast tracking
+│   │   ├── commands.rs         # State orchestration & Tauri IPC commands
+│   │   ├── config.rs           # Persistence under %LOCALAPPDATA%\TokenBar
+│   │   ├── hook_cli.rs         # `--claude-hook` CLI mode (no Tauri/WebView2 init)
+│   │   ├── i18n.rs             # Windows locale detection + localized tray/toast strings
+│   │   ├── models.rs           # Shared Rust models
+│   │   ├── providers/          # Claude (+ ConPTY fallback), Codex, Antigravity, OpenCode Go
+│   │   ├── tray.rs             # System Tray menu & live sync
+│   │   └── win32/              # Win32 overlay, 60fps Auto-Hide, theme, fullscreen, RGBA icon
+│   └── icons/                  # Generated PNG/ICO icons
 └── scripts/
-    ├── generate-icons.ts       # Gerador PNG/ICO puro em Bun/TS
-    └── release.ts              # Empacotamento setup + portable + SHA256SUMS.txt
+    ├── generate-icons.ts       # Pure Bun/TS PNG/ICO generator
+    └── release.ts              # Builds setup + portable + SHA256SUMS.txt into release/
 ```
 
-## Desenvolvimento e build
+## Development & build
 
-> Requer Rust (`x86_64-pc-windows-msvc`), MSVC/Windows SDK, WebView2 e Bun.
+> Requires Rust (`x86_64-pc-windows-msvc`), MSVC/Windows SDK, WebView2, and Bun.
 
 ```bash
-# Instalar dependências frontend
+# Install frontend dependencies
 bun install
 
-# Regerar ícones (opcional)
+# Regenerate icons (optional)
 bun run icons
 
 # Build frontend (TypeScript + Vite)
 bun run build
 
-# Testes unitários Rust
+# Run Rust unit tests
 cargo test --workspace
 
-# Compilar em modo debug
-cargo build --workspace
-
-# Rodar em desenvolvimento
+# Run in dev mode
 bun run tauri dev
 
-# Gerar pacote completo de distribuição em release/ (setup + portable + SHA256SUMS.txt)
+# Build distributable package into release/ (setup + portable + SHA256SUMS.txt)
 bun run release
 ```
 
-## Licença
+## License
 
-Distribuído sob a licença [MIT](LICENSE).
+Licensed under the [MIT License](LICENSE).

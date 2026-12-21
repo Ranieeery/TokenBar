@@ -4,7 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { escapeHtml, formatPercent, formatRelativeAge, getLevel } from "../shared/format";
-import type { AppSnapshot, ProviderSnapshot, SystemTheme } from "../shared/types";
+import { ui } from "../shared/i18n";
+import type { AppSnapshot, ProviderSnapshot, ResolvedLocale, SystemTheme } from "../shared/types";
 
 const root = document.getElementById("widget-root")!;
 const currentWindow = getCurrentWindow();
@@ -13,17 +14,22 @@ let snapshot: AppSnapshot | null = null;
 let floating = false;
 let hiding = false;
 
-function buildTooltip(p: ProviderSnapshot, nowUnix: number): string {
+function buildTooltip(p: ProviderSnapshot, nowUnix: number, locale: ResolvedLocale): string {
+  const s = ui(locale);
   const pct = formatPercent(p.critical_remaining);
   const win = p.critical_window_label ? ` (${p.critical_window_label})` : "";
-  const age = p.updated_at_unix ? ` • ${formatRelativeAge(p.updated_at_unix, nowUnix)}` : "";
-  const stale = p.is_stale ? " • desatualizado" : "";
+  const age = p.updated_at_unix ? ` • ${formatRelativeAge(p.updated_at_unix, nowUnix, locale)}` : "";
+  const stale = p.is_stale ? ` • ${s.staleTooltip}` : "";
   return `${p.display_name}: ${pct}${win}${age}${stale}`;
 }
 
 function render(): void {
+  const locale: ResolvedLocale = snapshot?.locale ?? "en";
+  const s = ui(locale);
+  document.documentElement.lang = s.htmlLang;
+
   if (!snapshot) {
-    root.innerHTML = `<div class="bar-strip${floating ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar"><div class="chip empty-chip">TokenBar</div></div>`;
+    root.innerHTML = `<div class="bar-strip${floating ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="${escapeHtml(s.openTokenbar)}"><div class="chip empty-chip">TokenBar</div></div>`;
     return;
   }
 
@@ -34,7 +40,7 @@ function render(): void {
 
   if (enabled.length === 0) {
     root.innerHTML = `
-      <div class="bar-strip${isFloat ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="Abrir TokenBar">
+      <div class="bar-strip${isFloat ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="${escapeHtml(s.openTokenbar)}">
         <div class="chip empty-chip">TokenBar</div>
       </div>
     `;
@@ -49,10 +55,13 @@ function render(): void {
       const level = hasValue ? getLevel(p.critical_remaining) : "muted";
       const pctLabel = hasValue ? formatPercent(p.critical_remaining) : "--";
       const fillWidth = hasValue ? Math.max(pctNum, pctNum > 0 ? 4 : 0) : 0;
-      const staleDot = p.is_stale && p.status === "ok" ? `<span class="stale-dot" title="Sem leitura há >30 min"></span>` : "";
+      const staleDot =
+        p.is_stale && p.status === "ok"
+          ? `<span class="stale-dot" title="${escapeHtml(s.staleTooltip)}"></span>`
+          : "";
 
       return `
-        <div class="chip level-${level}" title="${escapeHtml(buildTooltip(p, nowUnix))}">
+        <div class="chip level-${level}" title="${escapeHtml(buildTooltip(p, nowUnix, locale))}">
           <div class="chip-top">
             <span class="chip-tag-wrap">
               <span class="chip-tag">${escapeHtml(p.tag)}</span>
@@ -69,7 +78,7 @@ function render(): void {
     .join("");
 
   root.innerHTML = `
-    <div class="bar-strip${isFloat ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="Abrir painel do TokenBar">
+    <div class="bar-strip${isFloat ? " floating" : ""}${hiding ? " is-hiding" : ""}" role="button" tabindex="0" aria-label="${escapeHtml(s.openPanel)}">
       ${chipsHtml}
     </div>
   `;

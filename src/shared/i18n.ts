@@ -1,0 +1,227 @@
+import type { ResolvedLocale } from "./types";
+
+export interface UiStrings {
+  htmlLang: string;
+  openTokenbar: string;
+  openPanel: string;
+  staleTooltip: string;
+  updatedPrefix: string;
+  loading: string;
+  awaitingFirstRead: string;
+  noActiveProviders: string;
+  openSettings: string;
+  settings: string;
+  back: string;
+  refreshNow: string;
+  alwaysVisible: string;
+  alwaysVisibleSub: string;
+  alwaysVisibleTip: string;
+  barModeTip: string;
+  activeProviders: string;
+  hideAndPause: string;
+  enableProvider: string;
+  taskbarSection: string;
+  position: string;
+  left: string;
+  right: string;
+  barWindow: string;
+  barWindowSub: string;
+  horizontalOffset: string;
+  offsetSub: string;
+  resetOffset: string;
+  decOffset: string;
+  incOffset: string;
+  offsetAria: string;
+  monitor: string;
+  monitorsDetected: (n: number) => string;
+  monitorPrimary: string;
+  monitorSecondary: string;
+  monitorAll: string;
+  systemSection: string;
+  language: string;
+  languageAuto: string;
+  startWithWindows: string;
+  lowAlert: (threshold: number) => string;
+  resetAlert: string;
+  resetAlertSub: string;
+  claudeIntegration: string;
+  claudeConnected: string;
+  claudeConnectedChained: string;
+  claudeNotConfigured: string;
+  claudeSetupNote: string;
+  claudeSetupBtn: string;
+  reconfigure: string;
+  restoreOriginal: string;
+  claudeInstalledToast: string;
+  claudeRestoredToast: string;
+  opencodeSection: string;
+  opencodeSavedNote: string;
+  opencodeEmptyNote: string;
+  opencodeCardNote: string;
+  opencodeCardBtn: string;
+  opencodePlaceholderNew: string;
+  opencodePlaceholderReplace: string;
+  saveKey: string;
+  remove: string;
+  opencodeInvalidToast: string;
+  opencodeSavedToast: string;
+  opencodeRemovedToast: string;
+  saveError: (err: string) => string;
+  refreshError: (err: string) => string;
+  lastReadTooltip: (time: string, age: string) => string;
+  resetPrefix: (countdown: string) => string;
+}
+
+const EN: UiStrings = {
+  htmlLang: "en",
+  openTokenbar: "Open TokenBar",
+  openPanel: "Open TokenBar panel",
+  staleTooltip: "stale (>30m)",
+  updatedPrefix: "Updated",
+  loading: "Loading data…",
+  awaitingFirstRead: "Waiting for first reading…",
+  noActiveProviders: "No active providers right now.",
+  openSettings: "Open Settings",
+  settings: "Settings",
+  back: "Back",
+  refreshNow: "Refresh now",
+  alwaysVisible: "Always visible",
+  alwaysVisibleSub: "Ignore Auto-Hide (hides in fullscreen)",
+  alwaysVisibleTip: "Always visible (ignore Auto-Hide)",
+  barModeTip: "Window shown on bar (if 7d hits 0%, shows 0% until reset)",
+  activeProviders: "Active providers",
+  hideAndPause: "Hide and pause",
+  enableProvider: "Enable provider",
+  taskbarSection: "Taskbar",
+  position: "Position",
+  left: "Left",
+  right: "Right",
+  barWindow: "Bar window",
+  barWindowSub: "If 7d hits 0%, shows 0% until reset",
+  horizontalOffset: "Horizontal offset",
+  offsetSub: "±4 px (Shift: 1 px · Ctrl: 16 px)",
+  resetOffset: "Reset offset (0 px)",
+  decOffset: "Decrease offset",
+  incOffset: "Increase offset",
+  offsetAria: "Horizontal offset in pixels",
+  monitor: "Monitor",
+  monitorsDetected: (n) => `${n} detected`,
+  monitorPrimary: "Primary",
+  monitorSecondary: "Secondary",
+  monitorAll: "Both",
+  systemSection: "System & alerts",
+  language: "Language",
+  languageAuto: "Auto (Windows)",
+  startWithWindows: "Start with Windows",
+  lowAlert: (th) => `Low quota alert (≤ ${th}%)`,
+  resetAlert: "Notify when limit resets",
+  resetAlertSub: "One-time toast after 5h or 7d resets",
+  claudeIntegration: "Claude Code integration",
+  claudeConnected: "Connected",
+  claudeConnectedChained: "Connected (chained with previous statusLine)",
+  claudeNotConfigured: "Not configured",
+  claudeSetupNote:
+    "Official <code>statusLine</code> integration. Creates an automatic backup of <code>settings.json</code> and preserves existing hooks.",
+  claudeSetupBtn: "Set up Claude Code",
+  reconfigure: "Reconfigure",
+  restoreOriginal: "Restore original",
+  claudeInstalledToast: "Claude Code configured! Backup saved in ~/.claude.",
+  claudeRestoredToast: "Original Claude Code statusLine restored.",
+  opencodeSection: "OpenCode Go (optional)",
+  opencodeSavedNote: "Key stored locally in %LOCALAPPDATA%\\TokenBar.",
+  opencodeEmptyNote:
+    "Paste your official OpenCode Go API key (Free plans have no fixed quota).",
+  opencodeCardNote:
+    "Add your OpenCode Go API key in Settings to track <code>5h</code>, <code>7d</code>, and <code>30d</code> quotas.",
+  opencodeCardBtn: "Configure OpenCode Go",
+  opencodePlaceholderNew: "sk-…",
+  opencodePlaceholderReplace: "New key to replace…",
+  saveKey: "Save key",
+  remove: "Remove",
+  opencodeInvalidToast: "Paste a valid OpenCode Go API key.",
+  opencodeSavedToast: "OpenCode Go key saved and enabled.",
+  opencodeRemovedToast: "OpenCode Go key removed.",
+  saveError: (err) => `Failed to save setting: ${err}`,
+  refreshError: (err) => `Failed to refresh: ${err}`,
+  lastReadTooltip: (time, age) => `Last read at ${time} (${age})`,
+  resetPrefix: (c) => `in ${c}`,
+};
+
+const PT_BR: UiStrings = {
+  htmlLang: "pt-BR",
+  openTokenbar: "Abrir TokenBar",
+  openPanel: "Abrir painel do TokenBar",
+  staleTooltip: "sem leitura há >30 min",
+  updatedPrefix: "Atualizado",
+  loading: "Carregando dados…",
+  awaitingFirstRead: "Aguardando primeira leitura…",
+  noActiveProviders: "Nenhum provedor ativo no momento.",
+  openSettings: "Abrir Ajustes",
+  settings: "Ajustes",
+  back: "Voltar",
+  refreshNow: "Atualizar agora",
+  alwaysVisible: "Sempre visível",
+  alwaysVisibleSub: "Ignora Auto-Hide (oculta em tela cheia)",
+  alwaysVisibleTip: "Sempre visível (ignorar Auto-Hide)",
+  barModeTip: "Janela exibida na barra (se 7d zerar, mostra 0% até o reset)",
+  activeProviders: "Provedores ativos",
+  hideAndPause: "Ocultar e pausar",
+  enableProvider: "Ativar provedor",
+  taskbarSection: "Barra de tarefas",
+  position: "Posição",
+  left: "Esquerda",
+  right: "Direita",
+  barWindow: "Janela na barra",
+  barWindowSub: "Se 7d zerar, exibe 0% até o reset",
+  horizontalOffset: "Offset horizontal",
+  offsetSub: "±4 px (Shift: 1 px · Ctrl: 16 px)",
+  resetOffset: "Zerar offset (0 px)",
+  decOffset: "Diminuir offset",
+  incOffset: "Aumentar offset",
+  offsetAria: "Offset horizontal em pixels",
+  monitor: "Monitor",
+  monitorsDetected: (n) => `${n} detectado(s)`,
+  monitorPrimary: "Principal",
+  monitorSecondary: "Secundário",
+  monitorAll: "Ambos",
+  systemSection: "Sistema e alertas",
+  language: "Idioma",
+  languageAuto: "Auto (Windows)",
+  startWithWindows: "Iniciar com o Windows",
+  lowAlert: (th) => `Alerta de limite baixo (≤ ${th}%)`,
+  resetAlert: "Avisar quando o limite voltar",
+  resetAlertSub: "Toast único após resetar 5h ou 7d",
+  claudeIntegration: "Integração Claude Code",
+  claudeConnected: "Conectado",
+  claudeConnectedChained: "Conectado (encadeado com statusLine anterior)",
+  claudeNotConfigured: "Não configurado",
+  claudeSetupNote:
+    "Integração oficial via <code>statusLine</code>. Faz backup automático do <code>settings.json</code> e preserva seus hooks existentes.",
+  claudeSetupBtn: "Configurar Claude Code",
+  reconfigure: "Reconfigurar",
+  restoreOriginal: "Restaurar original",
+  claudeInstalledToast: "Claude Code configurado! Backup salvo em ~/.claude.",
+  claudeRestoredToast: "statusLine original do Claude Code restaurado.",
+  opencodeSection: "OpenCode Go (opcional)",
+  opencodeSavedNote: "Chave salva localmente em %LOCALAPPDATA%\\TokenBar.",
+  opencodeEmptyNote:
+    "Cole sua API key oficial do OpenCode Go (planos Free não possuem cota fixa).",
+  opencodeCardNote:
+    "Cole sua API key oficial do OpenCode Go em Ajustes para acompanhar cotas <code>5h</code>, <code>7d</code> e <code>30d</code>.",
+  opencodeCardBtn: "Configurar OpenCode Go",
+  opencodePlaceholderNew: "sk-…",
+  opencodePlaceholderReplace: "Nova chave para substituir…",
+  saveKey: "Salvar chave",
+  remove: "Remover",
+  opencodeInvalidToast: "Cole uma API key válida do OpenCode Go.",
+  opencodeSavedToast: "Chave do OpenCode Go salva e ativada.",
+  opencodeRemovedToast: "Chave do OpenCode Go removida.",
+  saveError: (err) => `Erro ao salvar ajuste: ${err}`,
+  refreshError: (err) => `Erro ao atualizar: ${err}`,
+  lastReadTooltip: (time, age) => `Última leitura às ${time} (${age})`,
+  resetPrefix: (c) => `em ${c}`,
+};
+
+export function ui(locale: ResolvedLocale): UiStrings {
+  return locale === "pt_br" ? PT_BR : EN;
+}

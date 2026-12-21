@@ -2,6 +2,7 @@ mod alerts;
 mod commands;
 mod config;
 mod hook_cli;
+mod i18n;
 mod models;
 mod providers;
 mod tray;

@@ -1,3 +1,4 @@
+use crate::i18n;
 use crate::models::{AppSnapshot, BarWindowMode, SettingsPatch, ThemeKind};
 use crate::win32::tray_icon::{render_tray_icon, TRAY_ICON_SIZE};
 use crate::win32::PanelSource;
@@ -7,6 +8,9 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Wry};
 
 pub struct TrayHandles {
+    pub open_item: MenuItem<Wry>,
+    pub refresh_item: MenuItem<Wry>,
+    pub bar_mode_submenu: Submenu<Wry>,
     pub always_visible: CheckMenuItem<Wry>,
     pub autostart: CheckMenuItem<Wry>,
     pub notifications: CheckMenuItem<Wry>,
@@ -18,6 +22,7 @@ pub struct TrayHandles {
     pub toggle_codex: CheckMenuItem<Wry>,
     pub toggle_antigravity: CheckMenuItem<Wry>,
     pub toggle_opencode: CheckMenuItem<Wry>,
+    pub quit_item: MenuItem<Wry>,
 }
 
 fn enabled_bar_values(snapshot: &AppSnapshot) -> Vec<Option<f64>> {
@@ -30,10 +35,11 @@ fn enabled_bar_values(snapshot: &AppSnapshot) -> Vec<Option<f64>> {
 }
 
 fn format_tooltip(snapshot: &AppSnapshot) -> String {
-    let mut lines = vec!["TokenBar — Limites de IA".to_string()];
+    let s = i18n::strings(snapshot.locale);
+    let mut lines = vec![s.tooltip_title.to_string()];
     for p in &snapshot.providers {
         if !p.enabled {
-            lines.push(format!("{}: oculto", p.tag));
+            lines.push(format!("{}: {}", p.tag, s.tooltip_hidden));
         } else if let Some(pct) = p.critical_remaining {
             let win = p
                 .critical_window_label
@@ -52,14 +58,15 @@ pub fn build_tray(
     app: &AppHandle,
     initial: &AppSnapshot,
 ) -> Result<TrayHandles, Box<dyn std::error::Error>> {
-    let open_item = MenuItem::with_id(app, "open_panel", "Abrir painel", true, None::<&str>)?;
-    let refresh_item = MenuItem::with_id(app, "refresh_now", "Atualizar agora", true, None::<&str>)?;
+    let s = i18n::strings(initial.locale);
+    let open_item = MenuItem::with_id(app, "open_panel", s.open_panel, true, None::<&str>)?;
+    let refresh_item = MenuItem::with_id(app, "refresh_now", s.refresh_now, true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
 
     let always_visible = CheckMenuItem::with_id(
         app,
         "always_visible",
-        "Sempre visível (ignorar Auto-Hide)",
+        s.always_visible,
         true,
         initial.settings.always_visible,
         None::<&str>,
@@ -67,7 +74,7 @@ pub fn build_tray(
     let autostart = CheckMenuItem::with_id(
         app,
         "autostart",
-        "Iniciar com o Windows",
+        s.autostart,
         true,
         initial.settings.autostart_enabled,
         None::<&str>,
@@ -75,7 +82,7 @@ pub fn build_tray(
     let notifications = CheckMenuItem::with_id(
         app,
         "notifications",
-        "Notificações (≤ 15%)",
+        s.notifications,
         true,
         initial.settings.notifications_enabled,
         None::<&str>,
@@ -83,7 +90,7 @@ pub fn build_tray(
     let notify_on_reset = CheckMenuItem::with_id(
         app,
         "notify_on_reset",
-        "Avisar quando limite voltar",
+        s.notify_on_reset,
         true,
         initial.settings.notify_on_reset,
         None::<&str>,
@@ -91,7 +98,7 @@ pub fn build_tray(
     let bar_mode_auto = CheckMenuItem::with_id(
         app,
         "bar_mode_auto",
-        "Auto (mais crítico)",
+        s.bar_mode_auto,
         true,
         initial.settings.bar_window_mode == BarWindowMode::Auto,
         None::<&str>,
@@ -99,7 +106,7 @@ pub fn build_tray(
     let bar_mode_5h = CheckMenuItem::with_id(
         app,
         "bar_mode_5h",
-        "5 horas (5h)",
+        s.bar_mode_5h,
         true,
         initial.settings.bar_window_mode == BarWindowMode::FiveHour,
         None::<&str>,
@@ -107,14 +114,14 @@ pub fn build_tray(
     let bar_mode_7d = CheckMenuItem::with_id(
         app,
         "bar_mode_7d",
-        "7 dias (7d)",
+        s.bar_mode_7d,
         true,
         initial.settings.bar_window_mode == BarWindowMode::SevenDay,
         None::<&str>,
     )?;
     let bar_mode_submenu = Submenu::with_items(
         app,
-        "Janela na barra",
+        s.bar_window_submenu,
         true,
         &[&bar_mode_auto, &bar_mode_5h, &bar_mode_7d],
     )?;
@@ -153,7 +160,7 @@ pub fn build_tray(
         None::<&str>,
     )?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", s.quit, true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -329,6 +336,9 @@ pub fn build_tray(
         .build(app)?;
 
     Ok(TrayHandles {
+        open_item,
+        refresh_item,
+        bar_mode_submenu,
         always_visible,
         autostart,
         notifications,
@@ -340,10 +350,24 @@ pub fn build_tray(
         toggle_codex,
         toggle_antigravity,
         toggle_opencode,
+        quit_item,
     })
 }
 
 pub fn sync_tray(app: &AppHandle, handles: &TrayHandles, snapshot: &AppSnapshot) {
+    let s = i18n::strings(snapshot.locale);
+    let _ = handles.open_item.set_text(s.open_panel);
+    let _ = handles.refresh_item.set_text(s.refresh_now);
+    let _ = handles.bar_mode_submenu.set_text(s.bar_window_submenu);
+    let _ = handles.bar_mode_auto.set_text(s.bar_mode_auto);
+    let _ = handles.bar_mode_5h.set_text(s.bar_mode_5h);
+    let _ = handles.bar_mode_7d.set_text(s.bar_mode_7d);
+    let _ = handles.always_visible.set_text(s.always_visible);
+    let _ = handles.autostart.set_text(s.autostart);
+    let _ = handles.notifications.set_text(s.notifications);
+    let _ = handles.notify_on_reset.set_text(s.notify_on_reset);
+    let _ = handles.quit_item.set_text(s.quit);
+
     let _ = handles
         .always_visible
         .set_checked(snapshot.settings.always_visible);

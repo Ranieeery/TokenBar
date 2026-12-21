@@ -1,3 +1,5 @@
+import type { ResolvedLocale } from "./types";
+
 export type StatusLevel = "ok" | "warn" | "crit" | "muted";
 
 export function getLevel(pct: number | null | undefined): StatusLevel {
@@ -20,16 +22,17 @@ export function formatCountdown(
   resetsAtUnix: number | null,
   nowUnix: number,
   autoResetApplied = false,
+  locale: ResolvedLocale = "en",
 ): string {
   if (autoResetApplied) {
-    return "Resetado";
+    return locale === "pt_br" ? "Resetado" : "Reset";
   }
   if (!resetsAtUnix) {
-    return "Sem ciclo ativo";
+    return locale === "pt_br" ? "Sem ciclo ativo" : "No active cycle";
   }
   const diff = resetsAtUnix - nowUnix;
   if (diff <= 0) {
-    return "Resetando…";
+    return locale === "pt_br" ? "Resetando…" : "Resetting…";
   }
   if (diff < 60) {
     return "< 1m";
@@ -48,32 +51,47 @@ export function formatCountdown(
   return `${mins}m`;
 }
 
-export function formatRelativeAge(updatedAtUnix: number | null, nowUnix: number): string {
+export function formatRelativeAge(
+  updatedAtUnix: number | null,
+  nowUnix: number,
+  locale: ResolvedLocale = "en",
+): string {
   if (!updatedAtUnix) {
-    return "sem leitura";
+    return locale === "pt_br" ? "sem leitura" : "no data";
   }
   const diff = Math.max(0, nowUnix - updatedAtUnix);
-  if (diff < 45) return "agora";
+  if (diff < 45) {
+    return locale === "pt_br" ? "agora" : "just now";
+  }
   if (diff < 3600) {
     const mins = Math.floor(diff / 60);
-    return `há ${mins}m`;
+    return locale === "pt_br" ? `há ${mins}m` : `${mins}m ago`;
   }
   const hours = Math.floor(diff / 3600);
   const mins = Math.floor((diff % 3600) / 60);
   if (hours < 24) {
-    return mins > 0 ? `há ${hours}h ${mins}m` : `há ${hours}h`;
+    if (locale === "pt_br") {
+      return mins > 0 ? `há ${hours}h ${mins}m` : `há ${hours}h`;
+    }
+    return mins > 0 ? `${hours}h ${mins}m ago` : `${hours}h ago`;
   }
   const days = Math.floor(hours / 24);
-  return `há ${days}d`;
+  return locale === "pt_br" ? `há ${days}d` : `${days}d ago`;
 }
 
-export function formatShortClock(unix: number | null): string {
+export function formatShortClock(
+  unix: number | null,
+  locale: ResolvedLocale = "en",
+): string {
   if (!unix) return "";
   try {
-    return new Date(unix * 1000).toLocaleTimeString("pt-BR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return new Date(unix * 1000).toLocaleTimeString(
+      locale === "pt_br" ? "pt-BR" : "en-US",
+      {
+        hour: "2-digit",
+        minute: "2-digit",
+      },
+    );
   } catch {
     return "";
   }

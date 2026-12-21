@@ -3,6 +3,7 @@ use crate::config::{
     clear_opencode_api_key as clear_opencode_key_file, load_opencode_api_key, resolve_claude_dir,
     resolve_codex_sessions_dir, resolve_data_dir, save_opencode_api_key, save_settings,
 };
+use crate::i18n;
 use crate::models::{
     AppSettings, AppSnapshot, ClaudeIntegrationStatus, ProviderId, ProviderSnapshot,
     ProviderStatus, SettingsPatch, SystemTheme,
@@ -99,6 +100,7 @@ impl AppState {
 
         let opencode_configured = load_opencode_api_key(&self.data_dir).is_some();
         let theme = self.theme_state.read().map(|t| *t).unwrap_or_default();
+        let locale = i18n::resolve_locale(settings.language);
 
         AppSnapshot {
             providers: vec![cld, cdx, agy, opc],
@@ -107,6 +109,7 @@ impl AppState {
             opencode_configured,
             monitors: enumerate_monitors(),
             theme,
+            locale,
             is_floating,
             refreshing,
         }
@@ -119,7 +122,12 @@ pub fn emit_and_sync(app: &AppHandle) -> AppSnapshot {
 
     // Evaluate threshold alerts
     let pending_alerts = if let Ok(mut alerts) = state.alerts.write() {
-        alerts.evaluate(&snapshot.providers, &snapshot.settings, &state.data_dir)
+        alerts.evaluate(
+            &snapshot.providers,
+            &snapshot.settings,
+            snapshot.locale,
+            &state.data_dir,
+        )
     } else {
         Vec::new()
     };
@@ -549,6 +557,9 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         }
         if let Some(nr) = patch.notify_on_reset {
             guard.notify_on_reset = nr;
+        }
+        if let Some(lang) = patch.language {
+            guard.language = lang;
         }
 
         let clone = guard.clone();
