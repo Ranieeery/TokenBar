@@ -5,10 +5,10 @@ use std::process::Command;
 use std::time::Duration;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const GITHUB_REPO_PREFIX: &str = "https://github.com/Ranieeery/tokenbar/";
-pub const GITHUB_LATEST_PAGE_URL: &str = "https://github.com/Ranieeery/tokenbar/releases/latest";
+pub const GITHUB_REPO_PREFIX: &str = "https://github.com/Ranieeery/TokenBar/";
+pub const GITHUB_LATEST_PAGE_URL: &str = "https://github.com/Ranieeery/TokenBar/releases/latest";
 const GITHUB_LATEST_API_URL: &str =
-    "https://api.github.com/repos/Ranieeery/tokenbar/releases/latest";
+    "https://api.github.com/repos/Ranieeery/TokenBar/releases/latest";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
@@ -45,7 +45,8 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 fn sanitize_release_url(url: Option<&str>) -> String {
     match url {
         Some(u)
-            if u.starts_with(GITHUB_REPO_PREFIX)
+            if u.to_ascii_lowercase()
+                .starts_with(&GITHUB_REPO_PREFIX.to_ascii_lowercase())
                 && !u.chars().any(|c| c.is_whitespace() || c.is_control()) =>
         {
             u.to_string()
@@ -146,7 +147,7 @@ mod tests {
     fn parses_github_release_payload() {
         let newer = r#"{
             "tag_name": "v0.2.0",
-            "html_url": "https://github.com/Ranieeery/tokenbar/releases/tag/v0.2.0"
+            "html_url": "https://github.com/Ranieeery/TokenBar/releases/tag/v0.2.0"
         }"#;
         let info = parse_github_latest_release(newer, "0.1.1", 1_700_000_000).unwrap();
         assert!(info.update_available);
@@ -154,7 +155,7 @@ mod tests {
         assert_eq!(info.latest_version.as_deref(), Some("0.2.0"));
         assert_eq!(
             info.release_url.as_deref(),
-            Some("https://github.com/Ranieeery/tokenbar/releases/tag/v0.2.0")
+            Some("https://github.com/Ranieeery/TokenBar/releases/tag/v0.2.0")
         );
         assert_eq!(info.checked_at_unix, Some(1_700_000_000));
         assert!(!info.checking);

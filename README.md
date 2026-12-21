@@ -2,7 +2,7 @@
 
 A lightweight **Windows 11** desktop app anchored to your taskbar that shows live AI usage limits (**remaining %**), complete with a dynamic System Tray icon and a native Quick Settings–style flyout panel.
 
-> Download the latest build from [GitHub Releases](https://github.com/Ranieeery/tokenbar/releases) (`setup.exe` recommended or `portable.exe`).
+> Download the latest build from [GitHub Releases](https://github.com/Ranieeery/TokenBar/releases) (`setup.exe` recommended or `portable.exe`).
 
 ## Supported providers
 
