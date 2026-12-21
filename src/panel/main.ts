@@ -791,6 +791,7 @@ async function boot(): Promise<void> {
 
   await listen<string>("tokenbar://panel-open", (event) => {
     panelOrigin = event.payload || "bottom-right";
+    activeView = "usage";
     isOpen = false;
     render();
     requestAnimationFrame(() => {
