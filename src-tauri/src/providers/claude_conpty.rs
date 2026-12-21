@@ -336,8 +336,10 @@ mod platform {
         CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
         TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
         EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES,
+        STARTUPINFOEXW,
     };
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -358,7 +360,13 @@ mod platform {
             && lower.matches("% used").count() >= 2
     }
 
-    pub fn run_conpty_blocking(claude_exe: &Path, enabled: bool) -> Result<ProviderSnapshot, String> {
+    const SAFE_MODE_ARGS: &str = "--safe-mode --no-chrome";
+
+    fn run_conpty_with_args(
+        claude_exe: &Path,
+        extra_args: &str,
+        enabled: bool,
+    ) -> Result<ProviderSnapshot, (String, String)> {
         let cwd = find_trusted_claude_cwd();
 
         unsafe {
@@ -371,14 +379,14 @@ mod platform {
             let mut in_read = HANDLE::default();
             let mut in_write = HANDLE::default();
             CreatePipe(&mut in_read, &mut in_write, Some(&sa), 0)
-                .map_err(|e| format!("Falha ao criar pipe stdin ConPTY: {}", e))?;
+                .map_err(|e| (format!("Falha ao criar pipe stdin ConPTY: {}", e), String::new()))?;
 
             let mut out_read = HANDLE::default();
             let mut out_write = HANDLE::default();
             if let Err(e) = CreatePipe(&mut out_read, &mut out_write, Some(&sa), 0) {
                 let _ = CloseHandle(in_read);
                 let _ = CloseHandle(in_write);
-                return Err(format!("Falha ao criar pipe stdout ConPTY: {}", e));
+                return Err((format!("Falha ao criar pipe stdout ConPTY: {}", e), String::new()));
             }
 
             let size = COORD { X: 120, Y: 40 };
@@ -389,7 +397,7 @@ mod platform {
                     let _ = CloseHandle(in_write);
                     let _ = CloseHandle(out_read);
                     let _ = CloseHandle(out_write);
-                    return Err(format!("CreatePseudoConsole falhou: {}", e));
+                    return Err((format!("CreatePseudoConsole falhou: {}", e), String::new()));
                 }
             };
 
@@ -409,7 +417,7 @@ mod platform {
                 let _ = CloseHandle(in_write);
                 let _ = CloseHandle(out_read);
                 let _ = CloseHandle(out_write);
-                return Err(format!("InitializeProcThreadAttributeList falhou: {}", e));
+                return Err((format!("InitializeProcThreadAttributeList falhou: {}", e), String::new()));
             }
 
             if let Err(e) = UpdateProcThreadAttribute(
@@ -427,16 +435,23 @@ mod platform {
                 let _ = CloseHandle(in_write);
                 let _ = CloseHandle(out_read);
                 let _ = CloseHandle(out_write);
-                return Err(format!("UpdateProcThreadAttribute falhou: {}", e));
+                return Err((format!("UpdateProcThreadAttribute falhou: {}", e), String::new()));
             }
 
             let mut si = STARTUPINFOEXW::default();
             si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
-            // Critical: empty std handles force child to attach to ConPTY instead of parent pipes
-            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            // Critical: empty std handles force child to attach to ConPTY instead of parent pipes;
+            // SW_HIDE prevents any hidden window flicker.
+            si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+            si.StartupInfo.wShowWindow = SW_HIDE.0 as u16;
             si.lpAttributeList = attr_list;
 
-            let mut cmd_w = wide(&format!("\"{}\"", claude_exe.to_string_lossy()));
+            let cmd_line = if extra_args.is_empty() {
+                format!("\"{}\"", claude_exe.to_string_lossy())
+            } else {
+                format!("\"{}\" {}", claude_exe.to_string_lossy(), extra_args)
+            };
+            let mut cmd_w = wide(&cmd_line);
             let cwd_w = wide(&cwd.to_string_lossy());
             let mut pi = PROCESS_INFORMATION::default();
 
@@ -461,7 +476,7 @@ mod platform {
                 ClosePseudoConsole(hpcon);
                 let _ = CloseHandle(in_write);
                 let _ = CloseHandle(out_read);
-                return Err(format!("CreateProcessW para Claude ConPTY falhou: {}", e));
+                return Err((format!("CreateProcessW para Claude ConPTY falhou: {}", e), String::new()));
             }
 
             let output_buf = Arc::new(Mutex::new(String::new()));
@@ -495,9 +510,14 @@ mod platform {
 
             let start = Instant::now();
             let mut untrusted = false;
+            let mut exited_early = false;
 
             // 1. Wait for Claude Code TUI prompt to render (max 4s)
             while start.elapsed() < Duration::from_secs(4) {
+                if WaitForSingleObject(pi.hProcess, 0).0 == 0 {
+                    exited_early = true;
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(150));
                 let snap = output_buf
                     .lock()
@@ -515,7 +535,7 @@ mod platform {
                 }
             }
 
-            if !untrusted {
+            if !untrusted && !exited_early {
                 // 2. Send /usage and confirm
                 if let Ok(_wg) = write_lock.lock() {
                     write_all_handle(in_write_raw, b"/usage");
@@ -535,6 +555,9 @@ mod platform {
                 while wait_start.elapsed() < Duration::from_secs(7)
                     && start.elapsed() < Duration::from_secs(14)
                 {
+                    if WaitForSingleObject(pi.hProcess, 0).0 == 0 {
+                        break;
+                    }
                     std::thread::sleep(Duration::from_millis(200));
                     let snap = output_buf
                         .lock()
@@ -556,20 +579,22 @@ mod platform {
             }
 
             // 4. Graceful exit so Claude Code does not flag an abnormal renderer shutdown
-            if let Ok(_wg) = write_lock.lock() {
-                write_all_handle(in_write_raw, b"\x1b");
-            }
-            std::thread::sleep(Duration::from_millis(150));
-            if let Ok(_wg) = write_lock.lock() {
-                write_all_handle(in_write_raw, b"\x03");
-            }
-            std::thread::sleep(Duration::from_millis(150));
-            if let Ok(_wg) = write_lock.lock() {
-                write_all_handle(in_write_raw, b"\x03");
-            }
-            let wait_res = WaitForSingleObject(pi.hProcess, 500);
-            if wait_res.0 != 0 {
-                let _ = TerminateProcess(pi.hProcess, 0);
+            if !exited_early {
+                if let Ok(_wg) = write_lock.lock() {
+                    write_all_handle(in_write_raw, b"\x1b");
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                if let Ok(_wg) = write_lock.lock() {
+                    write_all_handle(in_write_raw, b"\x03");
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                if let Ok(_wg) = write_lock.lock() {
+                    write_all_handle(in_write_raw, b"\x03");
+                }
+                let wait_res = WaitForSingleObject(pi.hProcess, 500);
+                if wait_res.0 != 0 {
+                    let _ = TerminateProcess(pi.hProcess, 0);
+                }
             }
 
             let _ = CloseHandle(in_write);
@@ -579,17 +604,39 @@ mod platform {
             let _ = CloseHandle(pi.hProcess);
             let _ = reader_thread.join();
 
-            if untrusted {
-                return Err("Nenhuma pasta confiável encontrada em ~/.claude.json para consultar /usage.".to_string());
-            }
-
             let captured = output_buf
                 .lock()
                 .map(|g| g.clone())
                 .unwrap_or_default();
+            let clean_captured = strip_ansi(&captured);
 
-            parse_usage_screen(&captured, Local::now(), enabled)
-                .ok_or_else(|| "Não foi possível ler os limites na saída de /usage do Claude Code.".to_string())
+            if untrusted {
+                return Err((
+                    "Nenhuma pasta confiável encontrada em ~/.claude.json para consultar /usage.".to_string(),
+                    clean_captured,
+                ));
+            }
+
+            parse_usage_screen(&captured, Local::now(), enabled).ok_or_else(|| {
+                (
+                    "Não foi possível ler os limites na saída de /usage do Claude Code.".to_string(),
+                    clean_captured,
+                )
+            })
+        }
+    }
+
+    pub fn run_conpty_blocking(claude_exe: &Path, enabled: bool) -> Result<ProviderSnapshot, String> {
+        match run_conpty_with_args(claude_exe, SAFE_MODE_ARGS, enabled) {
+            Ok(snap) => Ok(snap),
+            Err((err, captured)) => {
+                let lower = captured.to_ascii_lowercase();
+                if lower.contains("unknown option") || lower.contains("unexpected argument") {
+                    run_conpty_with_args(claude_exe, "", enabled).map_err(|(e, _)| e)
+                } else {
+                    Err(err)
+                }
+            }
         }
     }
 }
@@ -670,5 +717,23 @@ What's contributing to your usage?
 
         let r7 = Local.timestamp_opt(snap.windows[1].resets_at_unix.unwrap(), 0).unwrap();
         assert_eq!((r7.year(), r7.month(), r7.day(), r7.hour(), r7.minute()), (2027, 1, 2, 12, 30));
+    }
+
+    #[test]
+    #[ignore = "live smoke test requiring authenticated local claude.exe"]
+    fn live_conpty_usage_smoke() {
+        let exe = crate::providers::claude::find_claude_exe()
+            .expect("claude.exe not found locally");
+        let snap = platform::run_conpty_blocking(&exe, true)
+            .expect("ConPTY /usage failed");
+        println!(
+            "CONPTY_OK windows={:?}",
+            snap.windows
+                .iter()
+                .map(|w| (w.label.as_str(), w.remaining_percent))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(snap.status, ProviderStatus::Ok);
+        assert!(snap.windows.len() >= 2);
     }
 }
