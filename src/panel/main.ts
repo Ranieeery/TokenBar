@@ -107,7 +107,8 @@ function formatProviderMeta(p: ProviderSnapshot, nowUnix: number): { html: strin
 }
 
 function renderProviderSection(p: ProviderSnapshot, snap: AppSnapshot, nowUnix: number): string {
-  const needsSetup = p.id === "claude" && !snap.claude_integration.installed;
+  const needsSetup =
+    p.id === "claude" && !snap.claude_integration.installed && p.status !== "ok";
   const meta = !needsSetup ? formatProviderMeta(p, nowUnix) : { html: "", stale: false };
 
   let contentHtml = "";
@@ -233,10 +234,33 @@ function renderSettingsView(snap: AppSnapshot): string {
       <div class="setting-row">
         <div class="setting-label">
           <strong>Offset horizontal</strong>
+          <small>±4 px (Shift: 1 px · Ctrl: 16 px)</small>
         </div>
-        <div class="range-wrap">
-          <input type="range" id="offset-range" min="-300" max="300" step="2" value="${s.offset_x}" />
-          <span class="range-val tabular" id="offset-val">${s.offset_x}px</span>
+        <div class="stepper-row">
+          <button
+            class="icon-action stepper-reset${s.offset_x === 0 ? " is-hidden" : ""}"
+            id="offset-reset"
+            title="Zerar offset (0 px)"
+            aria-label="Zerar offset"
+          >
+            ${ICON_REFRESH}
+          </button>
+          <div class="stepper">
+            <button class="stepper-btn" id="offset-dec" title="Diminuir offset" aria-label="Diminuir offset">−</button>
+            <span class="stepper-value">
+              <input
+                type="number"
+                class="stepper-input tabular"
+                id="offset-input"
+                min="-800"
+                max="800"
+                value="${s.offset_x}"
+                aria-label="Offset horizontal em pixels"
+              />
+              <span class="stepper-unit">px</span>
+            </span>
+            <button class="stepper-btn" id="offset-inc" title="Aumentar offset" aria-label="Aumentar offset">+</button>
+          </div>
         </div>
       </div>
 
@@ -474,13 +498,45 @@ function bindEvents(): void {
     });
   });
 
-  const offsetRange = root.querySelector<HTMLInputElement>("#offset-range");
-  const offsetVal = root.querySelector<HTMLSpanElement>("#offset-val");
-  offsetRange?.addEventListener("input", () => {
-    if (offsetVal) offsetVal.textContent = `${offsetRange.value}px`;
+  const clampOffset = (v: number): number =>
+    Math.max(-800, Math.min(800, Math.round(Number.isFinite(v) ? v : 0)));
+
+  const stepFromEvent = (ev: MouseEvent | KeyboardEvent): number =>
+    ev.shiftKey ? 1 : ev.ctrlKey ? 16 : 4;
+
+  const commitOffset = (next: number): void => {
+    const clamped = clampOffset(next);
+    if (!snapshot || clamped === snapshot.settings.offset_x) return;
+    void applySettings({ offset_x: clamped });
+  };
+
+  const offsetInput = root.querySelector<HTMLInputElement>("#offset-input");
+  root.querySelector<HTMLButtonElement>("#offset-dec")?.addEventListener("click", (ev) => {
+    const cur = snapshot?.settings.offset_x ?? 0;
+    commitOffset(cur - stepFromEvent(ev));
   });
-  offsetRange?.addEventListener("change", () => {
-    void applySettings({ offset_x: Number(offsetRange.value) });
+  root.querySelector<HTMLButtonElement>("#offset-inc")?.addEventListener("click", (ev) => {
+    const cur = snapshot?.settings.offset_x ?? 0;
+    commitOffset(cur + stepFromEvent(ev));
+  });
+  root.querySelector<HTMLButtonElement>("#offset-reset")?.addEventListener("click", () => {
+    commitOffset(0);
+  });
+  offsetInput?.addEventListener("change", () => {
+    commitOffset(Number(offsetInput.value));
+  });
+  offsetInput?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      commitOffset(Number(offsetInput.value));
+      offsetInput.blur();
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      commitOffset((snapshot?.settings.offset_x ?? 0) + stepFromEvent(ev));
+    } else if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      commitOffset((snapshot?.settings.offset_x ?? 0) - stepFromEvent(ev));
+    }
   });
 
   const monitorSelect = root.querySelector<HTMLSelectElement>("#monitor-select");

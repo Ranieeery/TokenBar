@@ -1,5 +1,6 @@
 pub mod antigravity;
 pub mod claude;
+pub mod claude_conpty;
 pub mod codex;
 
 use crate::models::{BarWindowMode, ProviderGroup, ProviderSnapshot, UsageWindow};

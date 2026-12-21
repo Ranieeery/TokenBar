@@ -9,6 +9,7 @@ use crate::providers::claude::{
     detect_integration, find_claude_exe, install_integration, poll_claude_plan,
     read_cached_statusline, uninstall_integration,
 };
+use crate::providers::claude_conpty::poll_claude_via_conpty;
 use crate::providers::codex::{
     find_codex_exe, poll_codex_app_server, read_latest_rollout_snapshot,
 };
@@ -19,6 +20,7 @@ use crate::win32::{
     position_and_show_panel, PanelSource,
 };
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -33,6 +35,7 @@ pub struct AppState {
     pub floating_state: Arc<RwLock<bool>>,
     pub claude_snap: RwLock<ProviderSnapshot>,
     pub claude_plan: RwLock<Option<String>>,
+    pub claude_conpty_busy: Arc<AtomicBool>,
     pub codex_snap: RwLock<ProviderSnapshot>,
     pub agy_snap: RwLock<ProviderSnapshot>,
     pub claude_integration: RwLock<ClaudeIntegrationStatus>,
@@ -191,6 +194,80 @@ pub async fn poll_claude_plan_and_update(app: &AppHandle) {
     }
 }
 
+const CLAUDE_CONPTY_FALLBACK_STALE_SECS: i64 = 600; // 10 min
+
+struct BusyGuard(Arc<AtomicBool>);
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+pub async fn poll_claude_conpty_fallback(app: &AppHandle, force: bool) {
+    let enabled = current_settings(app).providers.claude;
+    if !enabled {
+        return;
+    }
+
+    let now = now_unix();
+    let (skip, busy_flag) = {
+        let state = app.state::<AppState>();
+        let snap = state.claude_snap.read().ok();
+        let is_fresh = snap.as_ref().is_some_and(|s| {
+            if s.status != ProviderStatus::Ok {
+                return false;
+            }
+            let Some(ts) = s.updated_at_unix else {
+                return false;
+            };
+            let age = now - ts;
+            if force {
+                // Skip redundant ConPTY launch if statusLine just updated moments ago
+                s.source.as_deref() == Some("statusLine") && age < 45
+            } else {
+                age < CLAUDE_CONPTY_FALLBACK_STALE_SECS
+            }
+        });
+        (is_fresh, state.claude_conpty_busy.clone())
+    };
+
+    if skip {
+        return;
+    }
+    if busy_flag
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let _guard = BusyGuard(busy_flag);
+
+    let Some(exe) = find_claude_exe() else {
+        return;
+    };
+    let started_at = now_unix();
+
+    if let Ok(snap) = poll_claude_via_conpty(&exe, enabled).await {
+        let state = app.state::<AppState>();
+        let updated = if let Ok(mut g) = state.claude_snap.write() {
+            // Don't overwrite a fresher reading that arrived while ConPTY was running
+            let newer_exists = g.status == ProviderStatus::Ok
+                && g.updated_at_unix.is_some_and(|ts| ts >= started_at);
+            if !newer_exists {
+                *g = snap;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if updated {
+            let _ = emit_and_sync(app);
+        }
+    }
+}
+
 pub async fn poll_codex_rpc_and_update(app: &AppHandle) {
     let enabled = current_settings(app).providers.codex;
     if !enabled {
@@ -299,6 +376,7 @@ pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String
     let cld_task = tokio::spawn(async move {
         if settings.providers.claude {
             poll_claude_plan_and_update(&app_cld).await;
+            poll_claude_conpty_fallback(&app_cld, true).await;
         }
     });
     let cdx_task = tokio::spawn(async move {
@@ -532,6 +610,7 @@ pub fn make_initial_state() -> AppState {
         floating_state: Arc::new(RwLock::new(false)),
         claude_snap: RwLock::new(claude_snap),
         claude_plan: RwLock::new(None),
+        claude_conpty_busy: Arc::new(AtomicBool::new(false)),
         codex_snap: RwLock::new(codex_snap),
         agy_snap: RwLock::new(agy_snap),
         claude_integration: RwLock::new(claude_integration),

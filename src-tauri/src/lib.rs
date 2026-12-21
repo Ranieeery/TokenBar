@@ -11,9 +11,9 @@ pub use hook_cli::run_claude_hook_cli;
 
 use commands::{
     current_settings, emit_and_sync, get_snapshot, hide_panel, init_defaults_and_data_dir,
-    install_claude_hook, make_initial_state, poll_agy_and_update, poll_claude_plan_and_update,
-    poll_codex_rpc_and_update, refresh_now, reload_claude_from_disk, reload_codex_from_sessions,
-    toggle_panel, uninstall_claude_hook, update_settings, AppState,
+    install_claude_hook, make_initial_state, poll_agy_and_update, poll_claude_conpty_fallback,
+    poll_claude_plan_and_update, poll_codex_rpc_and_update, refresh_now, reload_claude_from_disk,
+    reload_codex_from_sessions, toggle_panel, uninstall_claude_hook, update_settings, AppState,
 };
 use config::save_settings;
 use notify::{Event, RecursiveMode, Watcher};
@@ -96,6 +96,7 @@ fn spawn_background_pollers(app: tauri::AppHandle) {
     let app_init_cld = app.clone();
     tauri::async_runtime::spawn(async move {
         poll_claude_plan_and_update(&app_init_cld).await;
+        poll_claude_conpty_fallback(&app_init_cld, false).await;
     });
     let app_init_cdx = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -114,6 +115,19 @@ fn spawn_background_pollers(app: tauri::AppHandle) {
         loop {
             interval.tick().await;
             let _ = emit_and_sync(&app_tick);
+        }
+    });
+
+    // Claude ConPTY /usage fallback every 10 minutes (auto-skips if statusLine is fresh)
+    let app_cld = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if current_settings(&app_cld).providers.claude {
+                poll_claude_conpty_fallback(&app_cld, false).await;
+            }
         }
     });
 

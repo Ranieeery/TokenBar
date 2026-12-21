@@ -558,24 +558,101 @@
   color: #f3f3f3;
 }
 
-.range-wrap {
-  display: flex;
+/* WinUI 3 NumberBox-style offset stepper */
+.stepper-row {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
-.range-wrap input[type="range"] {
-  width: 96px;
-  height: 4px;
-  accent-color: var(--accent);
-  cursor: pointer;
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  background: var(--surface-control);
+  border: 1px solid var(--stroke-control);
+  border-top-color: var(--stroke-top-highlight);
+  border-radius: 4px;
+  overflow: hidden;
 }
 
-.range-val {
-  font-size: 11px;
+.stepper:focus-within {
+  border-color: var(--accent);
+}
+
+.stepper-btn {
+  appearance: none;
+  width: 24px;
+  height: 100%;
+  border: none;
+  background: transparent;
   color: var(--text-secondary);
-  min-width: 38px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 110ms var(--ease-out), color 110ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stepper-btn:hover {
+    background: var(--surface-control-hover);
+    color: var(--text-primary);
+  }
+}
+
+.stepper-btn:active {
+  background: var(--surface-control-active);
+}
+
+.stepper-value {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 5px 0 2px;
+  border-left: 1px solid var(--divider);
+  border-right: 1px solid var(--divider);
+}
+
+.stepper-input {
+  width: 40px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
   text-align: right;
+  outline: none;
+  padding: 0;
+  -moz-appearance: textfield;
+}
+
+.stepper-input::-webkit-inner-spin-button,
+.stepper-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.stepper-unit {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  margin-left: 2px;
+  pointer-events: none;
+}
+
+.stepper-reset {
+  width: 24px;
+  height: 26px;
+}
+
+.stepper-reset.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .path-chip {
