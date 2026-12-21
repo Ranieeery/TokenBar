@@ -138,7 +138,10 @@ pub fn parse_agy_usage_json(
 
 async fn run_agy_command(agy_exe: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     let mut cmd = Command::new(agy_exe);
+    // Every ~15 min agy spawns a console-less `--bg-updater`, whose `agy --version` child then
+    // opens a visible terminal. CREATE_NO_WINDOW does not reach that grandchild.
     cmd.args(args)
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -182,6 +185,16 @@ pub async fn poll_agy_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "live smoke test requiring authenticated local agy.exe"]
+    async fn live_agy_usage_smoke() {
+        let exe = find_agy_exe().expect("agy.exe not found locally");
+        let snap = poll_agy_usage(&exe, crate::providers::now_unix(), true)
+            .await
+            .expect("agy usage failed");
+        assert_eq!(snap.status, ProviderStatus::Ok);
+    }
 
     #[test]
     fn parses_real_agy_usage_schema() {
