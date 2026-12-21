@@ -116,3 +116,37 @@ pub fn save_alert_state(data_dir: &Path, state: &PersistedAlertState) -> Result<
         .map_err(|e| format!("Falha ao serializar estado de alertas: {}", e))?;
     atomic_write_bytes(&path, &json)
 }
+
+pub fn load_opencode_api_key(data_dir: &Path) -> Option<String> {
+    let path = data_dir.join("opencode_key.txt");
+    if let Ok(raw) = fs::read_to_string(&path) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Ok(env_key) = env::var("OPENCODE_API_KEY") {
+        let trimmed = env_key.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+pub fn save_opencode_api_key(data_dir: &Path, key: &str) -> Result<(), String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return Err("Informe uma API key válida do OpenCode Go.".to_string());
+    }
+    atomic_write_bytes(&data_dir.join("opencode_key.txt"), trimmed.as_bytes())
+}
+
+pub fn clear_opencode_api_key(data_dir: &Path) -> Result<(), String> {
+    let path = data_dir.join("opencode_key.txt");
+    if path.is_file() {
+        fs::remove_file(&path)
+            .map_err(|e| format!("Falha ao remover chave do OpenCode: {}", e))?;
+    }
+    Ok(())
+}

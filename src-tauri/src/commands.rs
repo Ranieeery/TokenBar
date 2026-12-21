@@ -1,5 +1,8 @@
 use crate::alerts::AlertTracker;
-use crate::config::{resolve_claude_dir, resolve_codex_sessions_dir, resolve_data_dir, save_settings};
+use crate::config::{
+    clear_opencode_api_key as clear_opencode_key_file, load_opencode_api_key, resolve_claude_dir,
+    resolve_codex_sessions_dir, resolve_data_dir, save_opencode_api_key, save_settings,
+};
 use crate::models::{
     AppSettings, AppSnapshot, ClaudeIntegrationStatus, ProviderId, ProviderSnapshot,
     ProviderStatus, SettingsPatch,
@@ -10,6 +13,7 @@ use crate::providers::claude::{
     read_cached_statusline, uninstall_integration,
 };
 use crate::providers::claude_conpty::poll_claude_via_conpty;
+use crate::providers::opencode::poll_opencode_go;
 use crate::providers::codex::{
     find_codex_exe, poll_codex_app_server, read_latest_rollout_snapshot,
 };
@@ -38,6 +42,7 @@ pub struct AppState {
     pub claude_conpty_busy: Arc<AtomicBool>,
     pub codex_snap: RwLock<ProviderSnapshot>,
     pub agy_snap: RwLock<ProviderSnapshot>,
+    pub opencode_snap: RwLock<ProviderSnapshot>,
     pub claude_integration: RwLock<ClaudeIntegrationStatus>,
     pub alerts: RwLock<AlertTracker>,
     pub refreshing: RwLock<bool>,
@@ -72,6 +77,11 @@ impl AppState {
             .read()
             .map(|s| s.clone())
             .unwrap_or_else(|_| ProviderSnapshot::empty(ProviderId::Antigravity, settings.providers.antigravity, ProviderStatus::AwaitingData, None));
+        let mut opc = self
+            .opencode_snap
+            .read()
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| ProviderSnapshot::empty(ProviderId::Opencode, settings.providers.opencode, ProviderStatus::NotConfigured, None));
 
         cld.enabled = settings.providers.claude;
         if cld.plan_type.is_none() {
@@ -79,15 +89,20 @@ impl AppState {
         }
         cdx.enabled = settings.providers.codex;
         agy.enabled = settings.providers.antigravity;
+        opc.enabled = settings.providers.opencode;
 
         refresh_snapshot_timers(&mut cld, now, true, settings.bar_window_mode);
         refresh_snapshot_timers(&mut cdx, now, false, settings.bar_window_mode);
         refresh_snapshot_timers(&mut agy, now, false, settings.bar_window_mode);
+        refresh_snapshot_timers(&mut opc, now, false, settings.bar_window_mode);
+
+        let opencode_configured = load_opencode_api_key(&self.data_dir).is_some();
 
         AppSnapshot {
-            providers: vec![cld, cdx, agy],
+            providers: vec![cld, cdx, agy, opc],
             settings,
             claude_integration,
+            opencode_configured,
             monitors: enumerate_monitors(),
             is_floating,
             refreshing,
@@ -356,6 +371,49 @@ pub async fn poll_agy_and_update(app: &AppHandle) {
     let _ = emit_and_sync(app);
 }
 
+pub async fn poll_opencode_and_update(app: &AppHandle) {
+    let enabled = current_settings(app).providers.opencode;
+    if !enabled {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let Some(api_key) = load_opencode_api_key(&state.data_dir) else {
+        if let Ok(mut g) = state.opencode_snap.write() {
+            *g = ProviderSnapshot::empty(
+                ProviderId::Opencode,
+                enabled,
+                ProviderStatus::NotConfigured,
+                Some("Configure sua API key do OpenCode Go em Ajustes.".to_string()),
+            );
+        }
+        let _ = emit_and_sync(app);
+        return;
+    };
+
+    match poll_opencode_go(&api_key, now_unix(), enabled).await {
+        Ok(snap) => {
+            if let Ok(mut g) = state.opencode_snap.write() {
+                *g = snap;
+            }
+        }
+        Err(err) => {
+            if let Ok(mut g) = state.opencode_snap.write() {
+                if g.status != ProviderStatus::Ok {
+                    *g = ProviderSnapshot::empty(
+                        ProviderId::Opencode,
+                        enabled,
+                        ProviderStatus::Error,
+                        Some(err),
+                    );
+                } else {
+                    g.status_message = Some(err);
+                }
+            }
+        }
+    }
+    let _ = emit_and_sync(app);
+}
+
 pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String> {
     {
         let state = app.state::<AppState>();
@@ -373,6 +431,7 @@ pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String
     let app_cld = app.clone();
     let app_cdx = app.clone();
     let app_agy = app.clone();
+    let app_opc = app.clone();
     let cld_task = tokio::spawn(async move {
         if settings.providers.claude {
             poll_claude_plan_and_update(&app_cld).await;
@@ -390,8 +449,13 @@ pub async fn refresh_now_internal(app: &AppHandle) -> Result<AppSnapshot, String
             poll_agy_and_update(&app_agy).await;
         }
     });
+    let opc_task = tokio::spawn(async move {
+        if settings.providers.opencode {
+            poll_opencode_and_update(&app_opc).await;
+        }
+    });
 
-    let _ = tokio::join!(cld_task, cdx_task, agy_task);
+    let _ = tokio::join!(cld_task, cdx_task, agy_task, opc_task);
 
     {
         let state = app.state::<AppState>();
@@ -433,13 +497,14 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
     let state = app.state::<AppState>();
     let mut autostart_changed: Option<bool> = None;
 
-    let (prev_codex, prev_agy, next_settings) = {
+    let (prev_codex, prev_agy, prev_opc, next_settings) = {
         let mut guard = state
             .settings
             .write()
             .map_err(|_| "Falha ao travar configurações.".to_string())?;
         let prev_codex = guard.providers.codex;
         let prev_agy = guard.providers.antigravity;
+        let prev_opc = guard.providers.opencode;
 
         if let Some(p) = patch.providers {
             guard.providers = p;
@@ -474,7 +539,7 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         }
 
         let clone = guard.clone();
-        (prev_codex, prev_agy, clone)
+        (prev_codex, prev_agy, prev_opc, clone)
     };
 
     if let Some(enable) = autostart_changed {
@@ -503,6 +568,12 @@ pub fn update_settings_internal(app: &AppHandle, patch: SettingsPatch) -> Result
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             poll_agy_and_update(&handle).await;
+        });
+    }
+    if !prev_opc && next_settings.providers.opencode {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            poll_opencode_and_update(&handle).await;
         });
     }
 
@@ -571,6 +642,45 @@ pub fn uninstall_claude_hook(app: AppHandle) -> Result<AppSnapshot, String> {
     Ok(emit_and_sync(&app))
 }
 
+#[tauri::command]
+pub async fn set_opencode_api_key(app: AppHandle, key: String) -> Result<AppSnapshot, String> {
+    {
+        let state = app.state::<AppState>();
+        save_opencode_api_key(&state.data_dir, &key)?;
+    }
+
+    let mut providers = current_settings(&app).providers;
+    if !providers.opencode {
+        providers.opencode = true;
+        let _ = update_settings_internal(
+            &app,
+            SettingsPatch {
+                providers: Some(providers),
+                ..Default::default()
+            },
+        )?;
+    }
+
+    poll_opencode_and_update(&app).await;
+    Ok(app.state::<AppState>().build_snapshot())
+}
+
+#[tauri::command]
+pub fn clear_opencode_api_key(app: AppHandle) -> Result<AppSnapshot, String> {
+    let state = app.state::<AppState>();
+    clear_opencode_key_file(&state.data_dir)?;
+    let enabled = current_settings(&app).providers.opencode;
+    if let Ok(mut g) = state.opencode_snap.write() {
+        *g = ProviderSnapshot::empty(
+            ProviderId::Opencode,
+            enabled,
+            ProviderStatus::NotConfigured,
+            Some("Configure sua API key do OpenCode Go em Ajustes.".to_string()),
+        );
+    }
+    Ok(emit_and_sync(&app))
+}
+
 pub fn make_initial_state() -> AppState {
     let data_dir = resolve_data_dir();
     let claude_dir = resolve_claude_dir();
@@ -600,6 +710,24 @@ pub fn make_initial_state() -> AppState {
         ProviderStatus::AwaitingData,
         Some("Carregando limites do Antigravity...".to_string()),
     );
+    let opencode_configured = load_opencode_api_key(&data_dir).is_some();
+    let opencode_snap = ProviderSnapshot::empty(
+        ProviderId::Opencode,
+        settings.providers.opencode,
+        if opencode_configured {
+            ProviderStatus::AwaitingData
+        } else {
+            ProviderStatus::NotConfigured
+        },
+        Some(
+            if opencode_configured {
+                "Carregando limites do OpenCode Go..."
+            } else {
+                "Configure sua API key do OpenCode Go em Ajustes."
+            }
+            .to_string(),
+        ),
+    );
     let alerts = AlertTracker::load(&data_dir);
 
     AppState {
@@ -613,6 +741,7 @@ pub fn make_initial_state() -> AppState {
         claude_conpty_busy: Arc::new(AtomicBool::new(false)),
         codex_snap: RwLock::new(codex_snap),
         agy_snap: RwLock::new(agy_snap),
+        opencode_snap: RwLock::new(opencode_snap),
         claude_integration: RwLock::new(claude_integration),
         alerts: RwLock::new(alerts),
         refreshing: RwLock::new(false),

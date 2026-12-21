@@ -16,10 +16,10 @@ pub const PANEL_WIDTH: i32 = 352;
 pub const PANEL_HEIGHT: i32 = 496;
 
 pub fn widget_width_for_count(enabled_count: usize) -> i32 {
-    match enabled_count {
-        3 => 228,
-        2 => 156,
-        _ => 84,
+    if enabled_count <= 1 {
+        84
+    } else {
+        (enabled_count as i32) * 74 + 10
     }
 }
 
@@ -582,7 +582,7 @@ mod platform {
                 WebviewUrl::App("widget.html".into()),
             )
             .title("TokenBar")
-            .inner_size(228.0, 38.0)
+            .inner_size(232.0, 38.0)
             .decorations(false)
             .transparent(true)
             .shadow(false)

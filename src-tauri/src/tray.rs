@@ -1,4 +1,4 @@
-use crate::models::{AppSnapshot, BarWindowMode, ProviderId, SettingsPatch};
+use crate::models::{AppSnapshot, BarWindowMode, SettingsPatch};
 use crate::win32::tray_icon::{render_tray_icon, TRAY_ICON_SIZE};
 use crate::win32::PanelSource;
 use tauri::image::Image;
@@ -17,14 +17,16 @@ pub struct TrayHandles {
     pub toggle_claude: CheckMenuItem<Wry>,
     pub toggle_codex: CheckMenuItem<Wry>,
     pub toggle_antigravity: CheckMenuItem<Wry>,
+    pub toggle_opencode: CheckMenuItem<Wry>,
 }
 
-fn provider_critical(snapshot: &AppSnapshot, id: ProviderId) -> Option<f64> {
+fn enabled_bar_values(snapshot: &AppSnapshot) -> Vec<Option<f64>> {
     snapshot
         .providers
         .iter()
-        .find(|p| p.id == id && p.enabled)
-        .and_then(|p| p.critical_remaining)
+        .filter(|p| p.enabled)
+        .map(|p| p.critical_remaining)
+        .collect()
 }
 
 fn format_tooltip(snapshot: &AppSnapshot) -> String {
@@ -142,6 +144,14 @@ pub fn build_tray(
         initial.settings.providers.antigravity,
         None::<&str>,
     )?;
+    let toggle_opencode = CheckMenuItem::with_id(
+        app,
+        "toggle_opencode",
+        "OpenCode Go (OPC)",
+        true,
+        initial.settings.providers.opencode,
+        None::<&str>,
+    )?;
     let sep3 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
 
@@ -160,16 +170,13 @@ pub fn build_tray(
             &toggle_claude,
             &toggle_codex,
             &toggle_antigravity,
+            &toggle_opencode,
             &sep3,
             &quit_item,
         ],
     )?;
 
-    let rgba = render_tray_icon(
-        provider_critical(initial, ProviderId::Claude),
-        provider_critical(initial, ProviderId::Codex),
-        provider_critical(initial, ProviderId::Antigravity),
-    );
+    let rgba = render_tray_icon(&enabled_bar_values(initial));
     let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);
 
     let _tray = TrayIconBuilder::with_id("tokenbar-tray")
@@ -288,6 +295,17 @@ pub fn build_tray(
                         },
                     );
                 }
+                "toggle_opencode" => {
+                    let mut providers = crate::commands::current_settings(&app_handle).providers;
+                    providers.opencode = !providers.opencode;
+                    let _ = crate::commands::update_settings_internal(
+                        &app_handle,
+                        SettingsPatch {
+                            providers: Some(providers),
+                            ..Default::default()
+                        },
+                    );
+                }
                 "quit" => {
                     app_handle.exit(0);
                 }
@@ -318,6 +336,7 @@ pub fn build_tray(
         toggle_claude,
         toggle_codex,
         toggle_antigravity,
+        toggle_opencode,
     })
 }
 
@@ -352,13 +371,12 @@ pub fn sync_tray(app: &AppHandle, handles: &TrayHandles, snapshot: &AppSnapshot)
     let _ = handles
         .toggle_antigravity
         .set_checked(snapshot.settings.providers.antigravity);
+    let _ = handles
+        .toggle_opencode
+        .set_checked(snapshot.settings.providers.opencode);
 
     if let Some(tray) = app.tray_by_id("tokenbar-tray") {
-        let rgba = render_tray_icon(
-            provider_critical(snapshot, ProviderId::Claude),
-            provider_critical(snapshot, ProviderId::Codex),
-            provider_critical(snapshot, ProviderId::Antigravity),
-        );
+        let rgba = render_tray_icon(&enabled_bar_values(snapshot));
         let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);
         let _ = tray.set_icon(Some(icon));
         let _ = tray.set_tooltip(Some(format_tooltip(snapshot)));

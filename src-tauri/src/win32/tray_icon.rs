@@ -2,10 +2,10 @@ pub const TRAY_ICON_SIZE: usize = 32;
 
 fn color_for_percent(pct: Option<f64>) -> [u8; 3] {
     match pct {
-        None => [96, 96, 108],         // muted gray
-        Some(v) if v <= 20.0 => [248, 113, 113], // red #F87171
-        Some(v) if v <= 45.0 => [251, 191, 36],  // amber #FBBF24
-        Some(_) => [52, 211, 153],     // green #34D399
+        None => [96, 96, 108],                   // muted gray
+        Some(v) if v <= 20.0 => [255, 107, 107], // coral red #FF6B6B
+        Some(v) if v <= 45.0 => [242, 184, 75],  // warm amber #F2B84B
+        Some(_) => [76, 195, 138],               // calm emerald #4CC38A
     }
 }
 
@@ -39,25 +39,37 @@ fn blend(buf: &mut [u8], idx: usize, rgb: [u8; 3], alpha: f32) {
     buf[idx + 3] = (out_a * 255.0).round() as u8;
 }
 
-pub fn render_tray_icon(cld: Option<f64>, cdx: Option<f64>, agy: Option<f64>) -> Vec<u8> {
+fn bar_layout(count: usize) -> (f32, Vec<f32>) {
+    match count {
+        1 => (6.0, vec![16.0]),
+        2 => (5.5, vec![12.0, 20.0]),
+        4 => (4.0, vec![7.5, 13.1, 18.9, 24.5]),
+        _ => (5.0, vec![9.0, 16.0, 23.0]),
+    }
+}
+
+pub fn render_tray_icon(values: &[Option<f64>]) -> Vec<u8> {
     let s = TRAY_ICON_SIZE;
     let sf = s as f32;
     let mut rgba = vec![0u8; s * s * 4];
 
-    let bg = [24u8, 24, 28]; // #18181C
-    let border = [76u8, 76, 88];
-    let track = [46u8, 46, 54];
+    let fallback = [None, None, None];
+    let slice: &[Option<f64>] = if values.is_empty() {
+        &fallback
+    } else if values.len() > 4 {
+        &values[..4]
+    } else {
+        values
+    };
 
-    let bar_w = 5.0_f32;
+    let bg = [28u8, 28, 32];
+    let border = [76u8, 76, 86];
+    let track = [48u8, 48, 56];
+
+    let (bar_w, centers) = bar_layout(slice.len());
     let bar_h = 20.0_f32;
     let bar_top = (sf - bar_h) * 0.5;
-    let bar_r = 1.6_f32;
-
-    let bars = [
-        (9.0_f32, cld),
-        (16.0_f32, cdx),
-        (23.0_f32, agy),
-    ];
+    let bar_r = (bar_w * 0.34).min(1.6);
 
     for y in 0..s {
         for x in 0..s {
@@ -78,7 +90,7 @@ pub fn render_tray_icon(cld: Option<f64>, cdx: Option<f64>, agy: Option<f64>) ->
                 blend(&mut rgba, idx, border, border_alpha * mask * 0.78);
             }
 
-            for (cx, pct) in bars {
+            for (cx, pct) in centers.iter().copied().zip(slice.iter().copied()) {
                 let td = sd_rounded_box(px, py, cx, bar_top + bar_h * 0.5, bar_w * 0.5, bar_h * 0.5, bar_r);
                 let t_mask = clamp01(0.5 - td);
                 if t_mask <= 0.0 {
@@ -116,10 +128,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_expected_rgba_buffer() {
-        let buf = render_tray_icon(Some(85.0), Some(30.0), Some(10.0));
-        assert_eq!(buf.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
-        let non_zero_alpha = buf.chunks_exact(4).filter(|px| px[3] > 0).count();
-        assert!(non_zero_alpha > 400);
+    fn renders_expected_rgba_buffer_for_3_and_4_bars() {
+        let buf3 = render_tray_icon(&[Some(85.0), Some(30.0), Some(10.0)]);
+        assert_eq!(buf3.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
+        assert!(buf3.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
+
+        let buf4 = render_tray_icon(&[Some(90.0), Some(60.0), Some(35.0), Some(12.0)]);
+        assert_eq!(buf4.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
+        assert!(buf4.chunks_exact(4).filter(|px| px[3] > 0).count() > 400);
     }
 }

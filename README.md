@@ -9,6 +9,7 @@ Zero extração de tokens OAuth ou cookies — 100% caminhos oficiais e locais:
 - **Claude Code (`CLD`)** — Hook oficial `statusLine` em **binário único** (`tokenbar.exe --claude-hook`, interceptado antes do Tauri/WebView2). Botão de 1 clique no painel faz backup automático de `~/.claude/settings.json`, preserva todos os hooks existentes (como Orca) e encadeia qualquer `statusLine` anterior. Sinaliza leituras com mais de 30 min e reseta automaticamente para 100% quando `resets_at` vence.
 - **ChatGPT / Codex (`CDX`)** — Watcher em tempo real no `rollout-*.jsonl` mais recente em `~/.codex/sessions/` (lendo apenas o trecho final do arquivo e filtrando janelas não-nulas) + `codex.exe app-server` (JSON-RPC `account/rateLimits/read`) ao abrir, a cada 10 min e sob demanda. Descoberta automática do pacote MSIX `OpenAI.Codex_*` ou `codex.exe` no `PATH`.
 - **Antigravity (`AGY`)** — `agy usage --json` a cada 5 min e sob demanda, exibindo grupos `Gemini` e `Claude / GPT` (`5h` e `7d`).
+- **OpenCode Go (`OPC`, opcional / desligado por padrão)** — API oficial `GET https://opencode.ai/zen/go/v1/usage` com sua API key do OpenCode Go configurada em `Ajustes` (cotas `5h`, `7d` e `30d`). *(Planos Free usam limites dinâmicos sem endpoint de porcentagem.)*
 
 ## Recursos
 

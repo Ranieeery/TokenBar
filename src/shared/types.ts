@@ -1,4 +1,4 @@
-export type ProviderId = "claude" | "codex" | "antigravity";
+export type ProviderId = "claude" | "codex" | "antigravity" | "opencode";
 export type ProviderStatus = "ok" | "awaiting_data" | "not_configured" | "error";
 export type TaskbarPosition = "left" | "right";
 export type MonitorMode = "primary" | "secondary" | "all";
@@ -49,6 +49,7 @@ export interface ProviderToggles {
   claude: boolean;
   codex: boolean;
   antigravity: boolean;
+  opencode: boolean;
 }
 
 export interface AppSettings {
@@ -91,6 +92,7 @@ export interface AppSnapshot {
   providers: ProviderSnapshot[];
   settings: AppSettings;
   claude_integration: ClaudeIntegrationStatus;
+  opencode_configured: boolean;
   monitors: MonitorInfo[];
   is_floating: boolean;
   refreshing: boolean;

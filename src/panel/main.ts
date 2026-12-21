@@ -107,12 +107,17 @@ function formatProviderMeta(p: ProviderSnapshot, nowUnix: number): { html: strin
 }
 
 function renderProviderSection(p: ProviderSnapshot, snap: AppSnapshot, nowUnix: number): string {
-  const needsSetup =
+  const needsClaudeSetup =
     p.id === "claude" && !snap.claude_integration.installed && p.status !== "ok";
-  const meta = !needsSetup ? formatProviderMeta(p, nowUnix) : { html: "", stale: false };
+  const needsOpencodeSetup =
+    p.id === "opencode" && !snap.opencode_configured && p.status !== "ok";
+  const meta =
+    !needsClaudeSetup && !needsOpencodeSetup
+      ? formatProviderMeta(p, nowUnix)
+      : { html: "", stale: false };
 
   let contentHtml = "";
-  if (needsSetup) {
+  if (needsClaudeSetup) {
     contentHtml = `
       <div class="inline-note">
         Integração oficial via <code>statusLine</code>. Faz backup automático do
@@ -120,6 +125,15 @@ function renderProviderSection(p: ProviderSnapshot, snap: AppSnapshot, nowUnix: 
       </div>
       <button class="btn-accent" data-action="install-claude">
         Configurar Claude Code
+      </button>
+    `;
+  } else if (needsOpencodeSetup) {
+    contentHtml = `
+      <div class="inline-note">
+        Cole sua API key oficial do OpenCode Go em Ajustes para acompanhar cotas <code>5h</code>, <code>7d</code> e <code>30d</code>.
+      </div>
+      <button class="btn-standard" data-action="open-settings">
+        Configurar OpenCode Go
       </button>
     `;
   } else if (p.status === "ok") {
@@ -336,6 +350,32 @@ function renderSettingsView(snap: AppSnapshot): string {
         }
       </div>
     </section>
+
+    <section class="settings-group">
+      <div class="settings-heading">OpenCode Go (opcional)</div>
+      <div class="inline-note">
+        ${
+          snap.opencode_configured
+            ? "Chave salva localmente em %LOCALAPPDATA%\\TokenBar."
+            : "Cole sua API key oficial do OpenCode Go (planos Free não possuem cota fixa)."
+        }
+      </div>
+      <input
+        type="password"
+        class="text-input"
+        id="opencode-key-input"
+        placeholder="${snap.opencode_configured ? "Nova chave para substituir…" : "sk-…"}"
+        autocomplete="off"
+      />
+      <div class="btn-row">
+        <button class="btn-accent" id="opencode-save-btn">Salvar chave</button>
+        ${
+          snap.opencode_configured
+            ? `<button class="btn-standard" id="opencode-clear-btn">Remover</button>`
+            : ""
+        }
+      </div>
+    </section>
   `;
 }
 
@@ -456,7 +496,7 @@ function bindEvents(): void {
   root.querySelectorAll<HTMLInputElement>("[data-toggle-provider]").forEach((inp) => {
     inp.addEventListener("change", () => {
       if (!snapshot) return;
-      const id = inp.dataset.toggleProvider as "claude" | "codex" | "antigravity";
+      const id = inp.dataset.toggleProvider as "claude" | "codex" | "antigravity" | "opencode";
       const providers = { ...snapshot.settings.providers, [id]: inp.checked };
       void applySettings({ providers });
     });
@@ -562,6 +602,29 @@ function bindEvents(): void {
   const notifyResetToggle = root.querySelector<HTMLInputElement>("#notify-reset-toggle");
   notifyResetToggle?.addEventListener("change", () => {
     void applySettings({ notify_on_reset: notifyResetToggle.checked });
+  });
+
+  const opencodeInput = root.querySelector<HTMLInputElement>("#opencode-key-input");
+  root.querySelector<HTMLButtonElement>("#opencode-save-btn")?.addEventListener("click", async () => {
+    const key = opencodeInput?.value.trim() ?? "";
+    if (!key) {
+      showBanner("Cole uma API key válida do OpenCode Go.", "err");
+      return;
+    }
+    try {
+      snapshot = await invoke<AppSnapshot>("set_opencode_api_key", { key });
+      showBanner("Chave do OpenCode Go salva e ativada.", "ok");
+    } catch (err) {
+      showBanner(String(err), "err");
+    }
+  });
+  root.querySelector<HTMLButtonElement>("#opencode-clear-btn")?.addEventListener("click", async () => {
+    try {
+      snapshot = await invoke<AppSnapshot>("clear_opencode_api_key");
+      showBanner("Chave do OpenCode Go removida.", "ok");
+    } catch (err) {
+      showBanner(String(err), "err");
+    }
   });
 }
 

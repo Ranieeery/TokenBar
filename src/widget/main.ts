@@ -30,6 +30,7 @@ function render(): void {
   const nowUnix = Math.floor(Date.now() / 1000);
   const enabled = snapshot.providers.filter((p) => p.enabled);
   const isFloat = floating || snapshot.is_floating;
+  root.classList.toggle("align-right", snapshot.settings.taskbar_position === "right");
 
   if (enabled.length === 0) {
     root.innerHTML = `

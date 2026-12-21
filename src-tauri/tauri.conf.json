@@ -15,7 +15,7 @@
         "label": "widget",
         "url": "widget.html",
         "title": "TokenBar",
-        "width": 228,
+        "width": 232,
         "height": 38,
         "decorations": false,
         "transparent": true,

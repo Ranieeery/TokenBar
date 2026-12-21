@@ -6,6 +6,7 @@ pub enum ProviderId {
     Claude,
     Codex,
     Antigravity,
+    Opencode,
 }
 
 impl ProviderId {
@@ -14,6 +15,7 @@ impl ProviderId {
             ProviderId::Claude => "CLD",
             ProviderId::Codex => "CDX",
             ProviderId::Antigravity => "AGY",
+            ProviderId::Opencode => "OPC",
         }
     }
 
@@ -22,6 +24,7 @@ impl ProviderId {
             ProviderId::Claude => "Claude Code",
             ProviderId::Codex => "ChatGPT / Codex",
             ProviderId::Antigravity => "Antigravity",
+            ProviderId::Opencode => "OpenCode Go",
         }
     }
 }
@@ -132,6 +135,8 @@ pub struct ProviderToggles {
     pub claude: bool,
     pub codex: bool,
     pub antigravity: bool,
+    #[serde(default)]
+    pub opencode: bool,
 }
 
 impl Default for ProviderToggles {
@@ -140,13 +145,14 @@ impl Default for ProviderToggles {
             claude: true,
             codex: true,
             antigravity: true,
+            opencode: false,
         }
     }
 }
 
 impl ProviderToggles {
     pub fn enabled_count(&self) -> usize {
-        [self.claude, self.codex, self.antigravity]
+        [self.claude, self.codex, self.antigravity, self.opencode]
             .into_iter()
             .filter(|&v| v)
             .count()
@@ -216,6 +222,7 @@ pub struct AppSnapshot {
     pub providers: Vec<ProviderSnapshot>,
     pub settings: AppSettings,
     pub claude_integration: ClaudeIntegrationStatus,
+    pub opencode_configured: bool,
     pub monitors: Vec<MonitorInfo>,
     pub is_floating: bool,
     pub refreshing: bool,

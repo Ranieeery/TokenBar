@@ -2,6 +2,7 @@ pub mod antigravity;
 pub mod claude;
 pub mod claude_conpty;
 pub mod codex;
+pub mod opencode;
 
 use crate::models::{BarWindowMode, ProviderGroup, ProviderSnapshot, UsageWindow};
 use chrono::DateTime;
@@ -95,6 +96,7 @@ fn is_5h_window(w: &UsageWindow) -> bool {
         || id.contains("five_hour")
         || id.contains("5h")
         || id == "primary"
+        || id == "rolling"
         || w.window_minutes.is_some_and(|m| (280..=320).contains(&m))
 }
 
@@ -105,6 +107,13 @@ fn is_7d_window(w: &UsageWindow) -> bool {
         || id.contains("weekly")
         || id == "secondary"
         || w.window_minutes.is_some_and(|m| (9900..=10200).contains(&m))
+}
+
+fn is_30d_window(w: &UsageWindow) -> bool {
+    let id = w.id.to_ascii_lowercase();
+    w.label.eq_ignore_ascii_case("30d")
+        || id == "monthly"
+        || w.window_minutes.is_some_and(|m| m >= 40000)
 }
 
 fn is_exhausted(w: &UsageWindow) -> bool {
@@ -212,9 +221,12 @@ pub fn compute_selected_window(
                 };
             }
 
-            // Flat windows (Claude / Codex): 7d == 0% overrides 5h until weekly reset
-            if let Some(w7) = windows.iter().find(|w| is_7d_window(w) && is_exhausted(w)) {
-                return (Some(0.0), Some(w7.label.clone()));
+            // Flat windows (Claude / Codex / OpenCode): 7d == 0% or 30d == 0% overrides 5h until reset
+            if let Some(w_block) = windows
+                .iter()
+                .find(|w| (is_7d_window(w) || is_30d_window(w)) && is_exhausted(w))
+            {
+                return (Some(0.0), Some(w_block.label.clone()));
             }
             if let Some(w5) = windows.iter().find(|w| is_5h_window(w)) {
                 return (Some(w5.remaining_percent), Some(w5.label.clone()));

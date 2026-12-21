@@ -12,6 +12,11 @@
   height: 100%;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
+}
+
+#widget-root.align-right {
+  justify-content: flex-end;
 }
 
 .bar-strip {

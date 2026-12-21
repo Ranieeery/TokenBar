@@ -10,10 +10,11 @@ mod win32;
 pub use hook_cli::run_claude_hook_cli;
 
 use commands::{
-    current_settings, emit_and_sync, get_snapshot, hide_panel, init_defaults_and_data_dir,
-    install_claude_hook, make_initial_state, poll_agy_and_update, poll_claude_conpty_fallback,
-    poll_claude_plan_and_update, poll_codex_rpc_and_update, refresh_now, reload_claude_from_disk,
-    reload_codex_from_sessions, toggle_panel, uninstall_claude_hook, update_settings, AppState,
+    clear_opencode_api_key, current_settings, emit_and_sync, get_snapshot, hide_panel,
+    init_defaults_and_data_dir, install_claude_hook, make_initial_state, poll_agy_and_update,
+    poll_claude_conpty_fallback, poll_claude_plan_and_update, poll_codex_rpc_and_update,
+    poll_opencode_and_update, refresh_now, reload_claude_from_disk, reload_codex_from_sessions,
+    set_opencode_api_key, toggle_panel, uninstall_claude_hook, update_settings, AppState,
 };
 use config::save_settings;
 use notify::{Event, RecursiveMode, Watcher};
@@ -106,6 +107,10 @@ fn spawn_background_pollers(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         poll_agy_and_update(&app_init_agy).await;
     });
+    let app_init_opc = app.clone();
+    tauri::async_runtime::spawn(async move {
+        poll_opencode_and_update(&app_init_opc).await;
+    });
 
     // Periodic timer tick: re-evaluate auto-resets & Claude >30m stale state every 30s
     let app_tick = app.clone();
@@ -156,6 +161,19 @@ fn spawn_background_pollers(app: tauri::AppHandle) {
             }
         }
     });
+
+    // OpenCode Go usage every 5 minutes (only when enabled)
+    let app_opc = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(300));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if current_settings(&app_opc).providers.opencode {
+                poll_opencode_and_update(&app_opc).await;
+            }
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -176,7 +194,9 @@ pub fn run() {
             hide_panel,
             update_settings,
             install_claude_hook,
-            uninstall_claude_hook
+            uninstall_claude_hook,
+            set_opencode_api_key,
+            clear_opencode_api_key
         ])
         .setup(|app| {
             let handle = app.handle().clone();
