@@ -136,14 +136,9 @@ pub fn parse_agy_usage_json(
     })
 }
 
-pub async fn poll_agy_usage(
-    agy_exe: &Path,
-    now: i64,
-    enabled: bool,
-) -> Result<ProviderSnapshot, String> {
+async fn run_agy_command(agy_exe: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     let mut cmd = Command::new(agy_exe);
-    cmd.arg("usage")
-        .arg("--json")
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -151,10 +146,29 @@ pub async fn poll_agy_usage(
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = tokio::time::timeout(Duration::from_secs(15), cmd.output())
+    tokio::time::timeout(Duration::from_secs(15), cmd.output())
         .await
         .map_err(|_| "Tempo esgotado executando agy usage --json.".to_string())?
-        .map_err(|e| format!("Falha ao executar agy.exe: {}", e))?;
+        .map_err(|e| format!("Falha ao executar agy.exe: {}", e))
+}
+
+pub async fn poll_agy_usage(
+    agy_exe: &Path,
+    now: i64,
+    enabled: bool,
+) -> Result<ProviderSnapshot, String> {
+    let mut output = run_agy_command(agy_exe, &["--no-server", "usage", "--json"]).await?;
+
+    if !output.status.success() {
+        let stderr_lower = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        let unknown_flag = stderr_lower.contains("flag provided but not defined")
+            || stderr_lower.contains("unknown flag")
+            || stderr_lower.contains("unknown option")
+            || stderr_lower.contains("unexpected argument");
+        if unknown_flag {
+            output = run_agy_command(agy_exe, &["usage", "--json"]).await?;
+        }
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
