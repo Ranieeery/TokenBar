@@ -240,7 +240,9 @@ pub async fn poll_claude_plan_and_update(app: &AppHandle) {
     }
 }
 
-const CLAUDE_USAGE_FALLBACK_STALE_SECS: i64 = 600; // 10 min
+/// Kept 1 min below the 10 min poll interval in `lib.rs`: a reading is stamped when the CLI finishes,
+/// a few seconds after its tick, so an equal limit would skip every other poll.
+const CLAUDE_USAGE_FALLBACK_STALE_SECS: i64 = 540;
 
 fn is_claude_reading_fresh(snap: &ProviderSnapshot, now: i64, force: bool) -> bool {
     if snap.status != ProviderStatus::Ok {
@@ -926,8 +928,9 @@ mod tests {
 
         snap.status = ProviderStatus::Ok;
         snap.source = Some("claude /usage".to_string());
-        assert!(is_claude_reading_fresh(&snap, 1599, false));
-        assert!(!is_claude_reading_fresh(&snap, 1600, false));
+        assert!(is_claude_reading_fresh(&snap, 1539, false));
+        // Next 10 min tick after a reading that took the full 20 s CLI timeout
+        assert!(!is_claude_reading_fresh(&snap, 1580, false));
 
         // A manual refresh only trusts a statusLine reading from the last few seconds
         assert!(!is_claude_reading_fresh(&snap, 1001, true));
