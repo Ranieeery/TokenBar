@@ -213,6 +213,20 @@ function renderUsageView(snap: AppSnapshot, locale: ResolvedLocale): string {
   return enabled.map((p) => renderProviderSection(p, snap, nowUnix, locale)).join("");
 }
 
+const BAR_MODES: [BarWindowMode, string][] = [
+  ["auto", "Auto"],
+  ["five_hour", "5h"],
+  ["seven_day", "7d"],
+];
+
+function renderBarModeButtons(active: BarWindowMode, locale: ResolvedLocale): string {
+  const { barModeTips } = ui(locale);
+  return BAR_MODES.map(
+    ([mode, label]) =>
+      `<button class="seg-opt${mode === active ? " active" : ""}" data-bar-mode="${mode}" title="${escapeHtml(barModeTips[mode])}">${label}</button>`,
+  ).join("");
+}
+
 function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
   const t = ui(locale);
   const st = snap.settings;
@@ -272,12 +286,10 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
       <div class="setting-row">
         <div class="setting-label">
           <strong>${escapeHtml(t.barWindow)}</strong>
-          <small>${escapeHtml(t.barWindowSub)}</small>
+          <small>${escapeHtml(t.barModeTips[st.bar_window_mode])}</small>
         </div>
         <div class="seg-control">
-          <button class="seg-opt${st.bar_window_mode === "auto" ? " active" : ""}" data-bar-mode="auto">Auto</button>
-          <button class="seg-opt${st.bar_window_mode === "five_hour" ? " active" : ""}" data-bar-mode="five_hour">5h</button>
-          <button class="seg-opt${st.bar_window_mode === "seven_day" ? " active" : ""}" data-bar-mode="seven_day">7d</button>
+          ${renderBarModeButtons(st.bar_window_mode, locale)}
         </div>
       </div>
 
@@ -522,10 +534,8 @@ function render(): void {
 
   const footerHtml = `
     <footer class="panel-footer">
-      <div class="seg-control" title="${escapeHtml(t.barModeTip)}">
-        <button class="seg-opt${barMode === "auto" ? " active" : ""}" data-bar-mode="auto">Auto</button>
-        <button class="seg-opt${barMode === "five_hour" ? " active" : ""}" data-bar-mode="five_hour">5h</button>
-        <button class="seg-opt${barMode === "seven_day" ? " active" : ""}" data-bar-mode="seven_day">7d</button>
+      <div class="seg-control">
+        ${renderBarModeButtons(barMode, locale)}
       </div>
       <div class="footer-tools">
         <button class="icon-action${alwaysVisible ? " is-active" : ""}" id="pin-btn" title="${escapeHtml(t.alwaysVisibleTip)}" aria-label="${escapeHtml(t.alwaysVisible)}" aria-pressed="${alwaysVisible}">

@@ -1,4 +1,4 @@
-import type { ResolvedLocale } from "./types";
+import type { BarWindowMode, ResolvedLocale } from "./types";
 
 export interface UiStrings {
   htmlLang: string;
@@ -16,7 +16,7 @@ export interface UiStrings {
   alwaysVisible: string;
   alwaysVisibleSub: string;
   alwaysVisibleTip: string;
-  barModeTip: string;
+  barModeTips: Record<BarWindowMode, string>;
   activeProviders: string;
   hideAndPause: string;
   enableProvider: string;
@@ -25,7 +25,6 @@ export interface UiStrings {
   left: string;
   right: string;
   barWindow: string;
-  barWindowSub: string;
   horizontalOffset: string;
   offsetSub: string;
   resetOffset: string;
@@ -98,7 +97,11 @@ const EN: UiStrings = {
   alwaysVisible: "Always visible",
   alwaysVisibleSub: "Ignore Auto-Hide (hides in fullscreen)",
   alwaysVisibleTip: "Always visible (ignore Auto-Hide)",
-  barModeTip: "Window shown on bar (if 7d hits 0%, shows 0% until reset)",
+  barModeTips: {
+    auto: "Shows the lowest limit",
+    five_hour: "Shows the 5h limit, or 0% while 7d is used up",
+    seven_day: "Shows the 7d limit",
+  },
   activeProviders: "Active providers",
   hideAndPause: "Hide and pause",
   enableProvider: "Enable provider",
@@ -107,7 +110,6 @@ const EN: UiStrings = {
   left: "Left",
   right: "Right",
   barWindow: "Bar window",
-  barWindowSub: "If 7d hits 0%, shows 0% until reset",
   horizontalOffset: "Horizontal offset",
   offsetSub: "±4 px (Shift: 1 px · Ctrl: 16 px)",
   resetOffset: "Reset offset (0 px)",
@@ -183,7 +185,11 @@ const PT_BR: UiStrings = {
   alwaysVisible: "Sempre visível",
   alwaysVisibleSub: "Ignora Auto-Hide (oculta em tela cheia)",
   alwaysVisibleTip: "Sempre visível (ignorar Auto-Hide)",
-  barModeTip: "Janela exibida na barra (se 7d zerar, mostra 0% até o reset)",
+  barModeTips: {
+    auto: "Mostra o limite mais baixo",
+    five_hour: "Mostra o limite de 5h, ou 0% se o de 7d zerar",
+    seven_day: "Mostra o limite de 7d",
+  },
   activeProviders: "Provedores ativos",
   hideAndPause: "Ocultar e pausar",
   enableProvider: "Ativar provedor",
@@ -192,7 +198,6 @@ const PT_BR: UiStrings = {
   left: "Esquerda",
   right: "Direita",
   barWindow: "Janela na barra",
-  barWindowSub: "Se 7d zerar, exibe 0% até o reset",
   horizontalOffset: "Offset horizontal",
   offsetSub: "±4 px (Shift: 1 px · Ctrl: 16 px)",
   resetOffset: "Zerar offset (0 px)",
