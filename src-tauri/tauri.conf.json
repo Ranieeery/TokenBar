@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "TokenBar",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "identifier": "dev.tokenbar.app",
   "build": {
     "beforeDevCommand": "bun run dev",
