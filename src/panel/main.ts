@@ -38,6 +38,9 @@ let panelOrigin = "bottom-right";
 let isOpen = true;
 let banner: { text: string; kind: "ok" | "err" } | null = null;
 let bannerTimer: number | null = null;
+let lastHtml = "";
+let pointerPressed = false;
+let renderPending = false;
 
 function currentLocale(): ResolvedLocale {
   return snapshot?.locale ?? "en";
@@ -464,7 +467,36 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
   `;
 }
 
+/** Finds the same control again after the markup is replaced. */
+function focusLocator(el: Element | null): { selector: string; index: number } | null {
+  if (!el || !root.contains(el)) return null;
+  const selector = el.id
+    ? `#${CSS.escape(el.id)}`
+    : [...el.attributes]
+        .filter((a) => a.name.startsWith("data-"))
+        .map((a) => `[${a.name}="${CSS.escape(a.value)}"]`)
+        .join("");
+  if (!selector) return null;
+  return { selector, index: [...root.querySelectorAll(selector)].indexOf(el) };
+}
+
+function releasePointer(): void {
+  pointerPressed = false;
+  if (!renderPending) return;
+  // The click event fires right after pointerup: let it reach its button first
+  window.setTimeout(() => {
+    if (renderPending && !pointerPressed) render();
+  }, 0);
+}
+
 function render(): void {
+  // Replacing a button between press and release would swallow the click
+  if (pointerPressed) {
+    renderPending = true;
+    return;
+  }
+  renderPending = false;
+
   const locale = currentLocale();
   const t = ui(locale);
   document.documentElement.lang = t.htmlLang;
@@ -476,9 +508,7 @@ function render(): void {
   const prevKeyDraft = sameView
     ? (root.querySelector<HTMLInputElement>("#opencode-key-input")?.value ?? "")
     : "";
-  const activeElId = sameView
-    ? ((document.activeElement as HTMLElement | null)?.id ?? null)
-    : null;
+  const focused = sameView ? focusLocator(document.activeElement) : null;
 
   const nowUnix = Math.floor(Date.now() / 1000);
   const refreshing = snapshot?.refreshing ?? false;
@@ -548,7 +578,7 @@ function render(): void {
     </footer>
   `;
 
-  root.innerHTML = `
+  const html = `
     <div class="panel-shell${isOpen ? " is-open" : ""}" data-origin="${panelOrigin}">
       ${headerHtml}
       <main class="panel-scroll">
@@ -559,6 +589,9 @@ function render(): void {
       ${footerHtml}
     </div>
   `;
+  if (html === lastHtml) return;
+  lastHtml = html;
+  root.innerHTML = html;
 
   bindEvents();
   lastRenderedView = activeView;
@@ -572,9 +605,10 @@ function render(): void {
       const keyInput = root.querySelector<HTMLInputElement>("#opencode-key-input");
       if (keyInput) keyInput.value = prevKeyDraft;
     }
-    if (activeElId === "opencode-key-input" || activeElId === "offset-input") {
-      const el = root.querySelector<HTMLInputElement>(`#${activeElId}`);
-      el?.focus({ preventScroll: true });
+    if (focused) {
+      root
+        .querySelectorAll<HTMLElement>(focused.selector)
+        [focused.index]?.focus({ preventScroll: true });
     }
   }
 }
@@ -671,7 +705,11 @@ function bindEvents(): void {
 
   const commitOffset = (next: number): void => {
     const clamped = clampOffset(next);
-    if (!snapshot || clamped === snapshot.settings.offset_x) return;
+    if (!snapshot) return;
+    if (clamped === snapshot.settings.offset_x) {
+      if (offsetInput) offsetInput.value = String(clamped);
+      return;
+    }
     void applySettings({ offset_x: clamped });
   };
 
@@ -805,12 +843,25 @@ async function boot(): Promise<void> {
     panelOrigin = event.payload || "bottom-right";
     activeView = "usage";
     isOpen = false;
+    pointerPressed = false;
+    lastHtml = ""; // Always redraw, so the opening animation restarts
     render();
     requestAnimationFrame(() => {
       isOpen = true;
       const shell = root.querySelector(".panel-shell");
       shell?.classList.add("is-open");
     });
+  });
+
+  window.addEventListener("pointerdown", () => {
+    pointerPressed = true;
+  });
+  for (const type of ["pointerup", "pointercancel", "blur", "change"]) {
+    window.addEventListener(type, releasePointer);
+  }
+  // A native <select> popup can take the pointerup
+  window.addEventListener("pointermove", (event) => {
+    if (pointerPressed && event.buttons === 0) releasePointer();
   });
 
   window.addEventListener("keydown", (event) => {
