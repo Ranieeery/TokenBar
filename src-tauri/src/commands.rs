@@ -179,6 +179,20 @@ pub fn current_settings(app: &AppHandle) -> AppSettings {
         .unwrap_or_default()
 }
 
+/// The saved statusLine can be hours older than a `/usage` reading: never go back in time.
+fn store_claude_disk_reading(state: &AppState, snap: ProviderSnapshot) {
+    if let Ok(mut g) = state.claude_snap.write() {
+        if should_replace_claude_reading(&g, &snap) {
+            *g = snap;
+        }
+    }
+}
+
+fn should_replace_claude_reading(current: &ProviderSnapshot, new: &ProviderSnapshot) -> bool {
+    current.status != ProviderStatus::Ok
+        || (new.status == ProviderStatus::Ok && new.updated_at_unix >= current.updated_at_unix)
+}
+
 pub fn reload_claude_from_disk(app: &AppHandle) {
     let state = app.state::<AppState>();
     let enabled = current_settings(app).providers.claude;
@@ -190,9 +204,7 @@ pub fn reload_claude_from_disk(app: &AppHandle) {
     if let Ok(mut g) = state.claude_integration.write() {
         *g = integration;
     }
-    if let Ok(mut g) = state.claude_snap.write() {
-        *g = snap;
-    }
+    store_claude_disk_reading(&state, snap);
     let _ = emit_and_sync(app);
 }
 
@@ -744,9 +756,7 @@ pub fn install_claude_hook(app: AppHandle) -> Result<AppSnapshot, String> {
     }
     let enabled = current_settings(&app).providers.claude;
     let snap = read_cached_statusline(&state.data_dir, status.installed, enabled, now_unix());
-    if let Ok(mut g) = state.claude_snap.write() {
-        *g = snap;
-    }
+    store_claude_disk_reading(&state, snap);
     Ok(emit_and_sync(&app))
 }
 
@@ -759,9 +769,7 @@ pub fn uninstall_claude_hook(app: AppHandle) -> Result<AppSnapshot, String> {
     }
     let enabled = current_settings(&app).providers.claude;
     let snap = read_cached_statusline(&state.data_dir, status.installed, enabled, now_unix());
-    if let Ok(mut g) = state.claude_snap.write() {
-        *g = snap;
-    }
+    store_claude_disk_reading(&state, snap);
     Ok(emit_and_sync(&app))
 }
 
@@ -937,5 +945,21 @@ mod tests {
         snap.source = Some("statusLine".to_string());
         assert!(is_claude_reading_fresh(&snap, 1044, true));
         assert!(!is_claude_reading_fresh(&snap, 1045, true));
+    }
+
+    #[test]
+    fn saved_statusline_never_replaces_a_newer_claude_reading() {
+        let reading = |status, ts| {
+            let mut s = ProviderSnapshot::empty(ProviderId::Claude, true, status, None);
+            s.updated_at_unix = ts;
+            s
+        };
+        let current = reading(ProviderStatus::Ok, Some(1000));
+        assert!(!should_replace_claude_reading(&current, &reading(ProviderStatus::Ok, Some(999))));
+        assert!(!should_replace_claude_reading(&current, &reading(ProviderStatus::AwaitingData, None)));
+        assert!(should_replace_claude_reading(&current, &reading(ProviderStatus::Ok, Some(1000))));
+
+        let waiting = reading(ProviderStatus::AwaitingData, None);
+        assert!(should_replace_claude_reading(&waiting, &reading(ProviderStatus::Ok, Some(1))));
     }
 }

@@ -1,6 +1,7 @@
 use crate::config::{load_alert_state, save_alert_state, ArmedResetWindow, PersistedAlertState};
 use crate::i18n::{format_low_alert, format_reset_alert};
 use crate::models::{AppSettings, ProviderSnapshot, ProviderStatus, ResolvedLocale, UsageWindow};
+use crate::providers::now_unix;
 use std::path::Path;
 
 /// Providers report the same reset a few seconds apart between polls (Codex does), and the Claude
@@ -42,6 +43,7 @@ impl AlertTracker {
         let mut to_notify = Vec::new();
         let mut dirty = false;
         let threshold = settings.notification_threshold;
+        let now = now_unix();
 
         for provider in providers {
             if !provider.enabled || provider.status != ProviderStatus::Ok {
@@ -52,6 +54,21 @@ impl AlertTracker {
                 let win_key = format!("{}:{}", provider.tag, window.id);
                 let prefix = format!("{}:", win_key);
                 let low_key = format!("{}{}", prefix, window.resets_at_unix.unwrap_or(0));
+
+                // A reading older than the one that armed this window (e.g. the saved statusLine
+                // at startup) can look recovered. Only the armed cycle's own end proves a reset.
+                let recovery_is_outdated = if window.auto_reset_applied {
+                    self.state
+                        .armed_reset_windows
+                        .get(&win_key)
+                        .and_then(|armed| armed.resets_at_unix)
+                        .is_some_and(|t| t > now + RESET_TOLERANCE_SECONDS)
+                } else {
+                    provider.is_stale && window.remaining_percent > threshold
+                };
+                if recovery_is_outdated {
+                    return;
+                }
 
                 // Recovery check: fires once if this window was previously armed (<= threshold)
                 if window.auto_reset_applied || window.remaining_percent >= 90.0 {
@@ -275,5 +292,44 @@ mod tests {
         let _ = tracker.evaluate(&[make_snap(5.0, Some(5000), false)], &settings, ResolvedLocale::En, tmp.path());
         let recovery = tracker.evaluate(&[make_snap(100.0, None, true)], &settings, ResolvedLocale::En, tmp.path());
         assert!(recovery.is_empty());
+    }
+
+    #[test]
+    fn outdated_reading_does_not_fake_a_reset() {
+        let tmp = tempdir().unwrap();
+        let settings = AppSettings::default();
+        let mut tracker = AlertTracker::load(tmp.path());
+        let mut alert_count = |snap: ProviderSnapshot| {
+            tracker.evaluate(&[snap], &settings, ResolvedLocale::En, tmp.path()).len()
+        };
+        let stale = |pct, reset, auto| ProviderSnapshot { is_stale: true, ..make_snap(pct, reset, auto) };
+        let resets_at = now_unix() + 9000;
+
+        assert_eq!(alert_count(make_snap(10.0, Some(resets_at), false)), 1);
+
+        // Older readings: one whose own cycle already ended, and two from earlier in the week
+        for old in [
+            stale(100.0, None, true),
+            stale(95.0, Some(resets_at), false),
+            stale(56.0, Some(resets_at), false),
+        ] {
+            assert_eq!(alert_count(old), 0);
+            assert_eq!(alert_count(make_snap(10.0, Some(resets_at), false)), 0);
+        }
+
+        // A current reading that recovered still notifies, once
+        assert_eq!(alert_count(make_snap(100.0, Some(resets_at + 18_000), false)), 1);
+        assert_eq!(alert_count(make_snap(100.0, Some(resets_at + 18_000), false)), 0);
+    }
+
+    #[test]
+    fn stale_reading_still_notifies_when_its_own_cycle_ends() {
+        let tmp = tempdir().unwrap();
+        let settings = AppSettings::default();
+        let mut tracker = AlertTracker::load(tmp.path());
+        let ended = now_unix() - 5;
+        tracker.evaluate(&[make_snap(10.0, Some(ended), false)], &settings, ResolvedLocale::En, tmp.path());
+        let snap = ProviderSnapshot { is_stale: true, ..make_snap(100.0, None, true) };
+        assert_eq!(tracker.evaluate(&[snap], &settings, ResolvedLocale::En, tmp.path()).len(), 1);
     }
 }
