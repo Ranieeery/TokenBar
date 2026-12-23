@@ -1,5 +1,5 @@
-use crate::i18n;
-use crate::models::{AppSnapshot, BarWindowMode, SettingsPatch, ThemeKind};
+use crate::i18n::{self, BackendStrings};
+use crate::models::{AppSnapshot, BarWindowMode, PercentMode, SettingsPatch, ThemeKind};
 use crate::win32::tray_icon::{render_tray_icon, TRAY_ICON_SIZE};
 use crate::win32::PanelSource;
 use tauri::image::Image;
@@ -34,9 +34,21 @@ fn enabled_bar_values(snapshot: &AppSnapshot) -> Vec<Option<f64>> {
         .collect()
 }
 
+fn notifications_label(s: &BackendStrings, mode: PercentMode) -> &'static str {
+    match mode {
+        PercentMode::Remaining => s.notifications_remaining,
+        PercentMode::Used => s.notifications_used,
+    }
+}
+
 fn format_tooltip(snapshot: &AppSnapshot) -> String {
     let s = i18n::strings(snapshot.locale);
-    let mut lines = vec![s.tooltip_title.to_string()];
+    let mode = snapshot.settings.percent_mode;
+    // Windows cuts tray tooltips at 127 characters: keep the title short
+    let mut lines = vec![match mode {
+        PercentMode::Remaining => s.tooltip_title_remaining.to_string(),
+        PercentMode::Used => s.tooltip_title_used.to_string(),
+    }];
     for p in &snapshot.providers {
         if !p.enabled {
             lines.push(format!("{}: {}", p.tag, s.tooltip_hidden));
@@ -46,7 +58,7 @@ fn format_tooltip(snapshot: &AppSnapshot) -> String {
                 .as_deref()
                 .map(|w| format!(" ({})", w))
                 .unwrap_or_default();
-            lines.push(format!("{}: {:.0}%{}", p.tag, pct.round(), win));
+            lines.push(format!("{}: {:.0}%{}", p.tag, mode.shown(pct).round(), win));
         } else {
             lines.push(format!("{}: --", p.tag));
         }
@@ -82,7 +94,7 @@ pub fn build_tray(
     let notifications = CheckMenuItem::with_id(
         app,
         "notifications",
-        s.notifications,
+        notifications_label(&s, initial.settings.percent_mode),
         true,
         initial.settings.notifications_enabled,
         None::<&str>,
@@ -185,6 +197,7 @@ pub fn build_tray(
 
     let rgba = render_tray_icon(
         &enabled_bar_values(initial),
+        initial.settings.percent_mode,
         initial.theme.taskbar == ThemeKind::Light,
     );
     let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);
@@ -364,7 +377,9 @@ pub fn sync_tray(app: &AppHandle, handles: &TrayHandles, snapshot: &AppSnapshot)
     let _ = handles.bar_mode_7d.set_text(s.bar_mode_7d);
     let _ = handles.always_visible.set_text(s.always_visible);
     let _ = handles.autostart.set_text(s.autostart);
-    let _ = handles.notifications.set_text(s.notifications);
+    let _ = handles
+        .notifications
+        .set_text(notifications_label(&s, snapshot.settings.percent_mode));
     let _ = handles.notify_on_reset.set_text(s.notify_on_reset);
     let _ = handles.quit_item.set_text(s.quit);
 
@@ -405,6 +420,7 @@ pub fn sync_tray(app: &AppHandle, handles: &TrayHandles, snapshot: &AppSnapshot)
     if let Some(tray) = app.tray_by_id("tokenbar-tray") {
         let rgba = render_tray_icon(
             &enabled_bar_values(snapshot),
+            snapshot.settings.percent_mode,
             snapshot.theme.taskbar == ThemeKind::Light,
         );
         let icon = Image::new_owned(rgba, TRAY_ICON_SIZE as u32, TRAY_ICON_SIZE as u32);

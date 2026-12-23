@@ -130,6 +130,24 @@ pub enum BarWindowMode {
     SevenDay,
 }
 
+/// Which side of a limit the percentages show. Display only: limits are always stored as remaining.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PercentMode {
+    #[default]
+    Remaining,
+    Used,
+}
+
+impl PercentMode {
+    pub fn shown(self, remaining: f64) -> f64 {
+        match self {
+            Self::Remaining => remaining,
+            Self::Used => 100.0 - remaining,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemeKind {
@@ -196,6 +214,7 @@ pub struct AppSettings {
     pub providers: ProviderToggles,
     pub taskbar_position: TaskbarPosition,
     pub bar_window_mode: BarWindowMode,
+    pub percent_mode: PercentMode,
     pub offset_x: i32,
     pub always_visible: bool,
     pub monitor_mode: MonitorMode,
@@ -215,6 +234,7 @@ impl Default for AppSettings {
             providers: ProviderToggles::default(),
             taskbar_position: TaskbarPosition::Left,
             bar_window_mode: BarWindowMode::Auto,
+            percent_mode: PercentMode::Remaining,
             offset_x: 0,
             always_visible: false,
             monitor_mode: MonitorMode::Primary,
@@ -234,6 +254,7 @@ pub struct SettingsPatch {
     pub providers: Option<ProviderToggles>,
     pub taskbar_position: Option<TaskbarPosition>,
     pub bar_window_mode: Option<BarWindowMode>,
+    pub percent_mode: Option<PercentMode>,
     pub offset_x: Option<i32>,
     pub always_visible: Option<bool>,
     pub monitor_mode: Option<MonitorMode>,

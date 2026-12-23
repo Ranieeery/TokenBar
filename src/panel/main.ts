@@ -9,6 +9,7 @@ import {
   formatRelativeAge,
   formatShortClock,
   getLevel,
+  shownPercent,
 } from "../shared/format";
 import { ui } from "../shared/i18n";
 import type {
@@ -16,6 +17,7 @@ import type {
   BarWindowMode,
   LanguagePreference,
   MonitorMode,
+  PercentMode,
   ProviderSnapshot,
   ResolvedLocale,
   SettingsPatch,
@@ -46,6 +48,10 @@ function currentLocale(): ResolvedLocale {
   return snapshot?.locale ?? "en";
 }
 
+function currentPercentMode(): PercentMode {
+  return snapshot?.settings.percent_mode ?? "remaining";
+}
+
 function showBanner(text: string, kind: "ok" | "err"): void {
   banner = { text, kind };
   if (bannerTimer !== null) {
@@ -71,7 +77,7 @@ function getLatestUpdateUnix(snap: AppSnapshot): number | null {
 function renderWindowRow(w: UsageWindow, nowUnix: number, locale: ResolvedLocale): string {
   const s = ui(locale);
   const level = getLevel(w.remaining_percent);
-  const pct = Math.max(0, Math.min(100, w.remaining_percent));
+  const pct = shownPercent(w.remaining_percent, currentPercentMode());
   const fillW = pct > 0 ? Math.max(pct, 2.5) : 0;
   const rawReset = formatCountdown(w.resets_at_unix, nowUnix, w.auto_reset_applied, locale);
   const isSpecial =
@@ -88,7 +94,7 @@ function renderWindowRow(w: UsageWindow, nowUnix: number, locale: ResolvedLocale
           <span class="window-label">${escapeHtml(w.label)}</span>
           <span class="window-reset tabular">${escapeHtml(resetText)}</span>
         </span>
-        <span class="window-pct tabular">${formatPercent(w.remaining_percent)}</span>
+        <span class="window-pct tabular">${formatPercent(pct)}</span>
       </div>
       <div class="meter-track">
         <div class="meter-fill" style="width:${fillW.toFixed(1)}%"></div>
@@ -223,7 +229,7 @@ const BAR_MODES: [BarWindowMode, string][] = [
 ];
 
 function renderBarModeButtons(active: BarWindowMode, locale: ResolvedLocale): string {
-  const { barModeTips } = ui(locale);
+  const barModeTips = ui(locale).barModeTips[currentPercentMode()];
   return BAR_MODES.map(
     ([mode, label]) =>
       `<button class="seg-opt${mode === active ? " active" : ""}" data-bar-mode="${mode}" title="${escapeHtml(barModeTips[mode])}">${label}</button>`,
@@ -289,7 +295,7 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
       <div class="setting-row">
         <div class="setting-label">
           <strong>${escapeHtml(t.barWindow)}</strong>
-          <small>${escapeHtml(t.barModeTips[st.bar_window_mode])}</small>
+          <small>${escapeHtml(t.barModeTips[st.percent_mode][st.bar_window_mode])}</small>
         </div>
         <div class="seg-control">
           ${renderBarModeButtons(st.bar_window_mode, locale)}
@@ -369,6 +375,17 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
 
       <div class="setting-row">
         <div class="setting-label">
+          <strong>${escapeHtml(t.percentShown)}</strong>
+          <small>${escapeHtml(t.percentShownSub)}</small>
+        </div>
+        <div class="seg-control">
+          <button class="seg-opt${st.percent_mode === "remaining" ? " active" : ""}" data-percent-mode="remaining">${escapeHtml(t.percentOptions.remaining)}</button>
+          <button class="seg-opt${st.percent_mode === "used" ? " active" : ""}" data-percent-mode="used">${escapeHtml(t.percentOptions.used)}</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
           <strong>${escapeHtml(t.startWithWindows)}</strong>
         </div>
         <label class="win-switch">
@@ -379,7 +396,7 @@ function renderSettingsView(snap: AppSnapshot, locale: ResolvedLocale): string {
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>${escapeHtml(t.lowAlert(Math.round(st.notification_threshold)))}</strong>
+          <strong>${escapeHtml(t.lowAlert(Math.round(st.notification_threshold), st.percent_mode))}</strong>
         </div>
         <label class="win-switch">
           <input type="checkbox" id="notifications-toggle" ${st.notifications_enabled ? "checked" : ""} />
@@ -517,7 +534,7 @@ function render(): void {
 
   const latestTs = snapshot ? getLatestUpdateUnix(snapshot) : null;
   const headerMeta = latestTs
-    ? `${t.updatedPrefix} ${formatRelativeAge(latestTs, nowUnix, locale)}`
+    ? `${t.updatedPrefix} ${formatRelativeAge(latestTs, nowUnix, locale)} · % ${t.percentWord[currentPercentMode()]}`
     : "";
 
   const headerHtml =
@@ -694,6 +711,12 @@ function bindEvents(): void {
     btn.addEventListener("click", () => {
       const mode = btn.dataset.barMode as BarWindowMode;
       void applySettings({ bar_window_mode: mode });
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-percent-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void applySettings({ percent_mode: btn.dataset.percentMode as PercentMode });
     });
   });
 

@@ -1,7 +1,8 @@
-import type { ResolvedLocale } from "./types";
+import type { PercentMode, ResolvedLocale } from "./types";
 
 export type StatusLevel = "ok" | "warn" | "crit" | "muted";
 
+/** Colors always follow what is left, whichever side the numbers show. */
 export function getLevel(pct: number | null | undefined): StatusLevel {
   if (pct === null || pct === undefined || Number.isNaN(pct)) {
     return "muted";
@@ -9,6 +10,11 @@ export function getLevel(pct: number | null | undefined): StatusLevel {
   if (pct <= 20) return "crit";
   if (pct <= 45) return "warn";
   return "ok";
+}
+
+export function shownPercent(remaining: number, mode: PercentMode): number {
+  const left = Math.max(0, Math.min(100, remaining));
+  return mode === "used" ? 100 - left : left;
 }
 
 export function formatPercent(pct: number | null | undefined): string {

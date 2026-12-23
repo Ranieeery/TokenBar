@@ -1,3 +1,5 @@
+use crate::models::PercentMode;
+
 pub const TRAY_ICON_SIZE: usize = 32;
 
 fn color_for_percent(pct: Option<f64>, light_taskbar: bool) -> [u8; 3] {
@@ -57,7 +59,8 @@ fn bar_layout(count: usize) -> (f32, Vec<f32>) {
     }
 }
 
-pub fn render_tray_icon(values: &[Option<f64>], light_taskbar: bool) -> Vec<u8> {
+/// `values` are remaining percentages: they set the color, and `mode` only sets how full each bar is.
+pub fn render_tray_icon(values: &[Option<f64>], mode: PercentMode, light_taskbar: bool) -> Vec<u8> {
     let s = TRAY_ICON_SIZE;
     let sf = s as f32;
     let mut rgba = vec![0u8; s * s * 4];
@@ -110,7 +113,7 @@ pub fn render_tray_icon(values: &[Option<f64>], light_taskbar: bool) -> Vec<u8> 
                 blend(&mut rgba, idx, track, t_mask * mask);
 
                 if let Some(p) = pct {
-                    let frac = (p as f32 / 100.0).clamp(0.08, 1.0);
+                    let frac = (mode.shown(p) as f32 / 100.0).clamp(0.08, 1.0);
                     let fh = bar_h * frac;
                     let f_top = bar_top + (bar_h - fh);
                     let fd = sd_rounded_box(
@@ -140,15 +143,24 @@ mod tests {
 
     #[test]
     fn renders_expected_rgba_buffer_for_dark_and_light_modes() {
-        let buf3_dark = render_tray_icon(&[Some(85.0), Some(30.0), Some(10.0)], false);
+        let buf3_dark = render_tray_icon(&[Some(85.0), Some(30.0), Some(10.0)], PercentMode::Remaining, false);
         assert_eq!(buf3_dark.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
         assert!(buf3_dark.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count() > 400);
 
-        let buf4_light = render_tray_icon(&[Some(90.0), Some(60.0), Some(35.0), Some(12.0)], true);
+        let buf4_light = render_tray_icon(&[Some(90.0), Some(60.0), Some(35.0), Some(12.0)], PercentMode::Remaining, true);
         assert_eq!(buf4_light.len(), TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
         assert!(buf4_light.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count() > 400);
         // Center pixel of plate should be brighter in light mode than dark mode
         let corner_idx = (4 * TRAY_ICON_SIZE + 4) * 4;
         assert!(buf4_light[corner_idx] > buf3_dark[corner_idx]);
+    }
+
+    #[test]
+    fn used_mode_fills_a_low_limit_but_keeps_it_red() {
+        let red_pixels = |mode| {
+            let buf = render_tray_icon(&[Some(10.0)], mode, false);
+            buf.as_chunks::<4>().0.iter().filter(|px| px[..3] == [255, 107, 107]).count()
+        };
+        assert!(red_pixels(PercentMode::Used) > red_pixels(PercentMode::Remaining) * 5);
     }
 }

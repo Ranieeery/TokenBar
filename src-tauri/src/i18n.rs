@@ -1,4 +1,4 @@
-use crate::models::{LanguagePreference, ResolvedLocale};
+use crate::models::{LanguagePreference, PercentMode, ResolvedLocale};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static LOCALE_IS_PT_BR: AtomicBool = AtomicBool::new(false);
@@ -33,10 +33,12 @@ pub struct BackendStrings {
     pub bar_mode_7d: &'static str,
     pub always_visible: &'static str,
     pub autostart: &'static str,
-    pub notifications: &'static str,
+    pub notifications_remaining: &'static str,
+    pub notifications_used: &'static str,
     pub notify_on_reset: &'static str,
     pub quit: &'static str,
-    pub tooltip_title: &'static str,
+    pub tooltip_title_remaining: &'static str,
+    pub tooltip_title_used: &'static str,
     pub tooltip_hidden: &'static str,
 }
 
@@ -51,10 +53,12 @@ pub fn strings(locale: ResolvedLocale) -> BackendStrings {
             bar_mode_7d: "7 dias (7d)",
             always_visible: "Sempre visível (ignorar Auto-Hide)",
             autostart: "Iniciar com o Windows",
-            notifications: "Notificações (≤ 15%)",
+            notifications_remaining: "Notificações (≤ 15% restante)",
+            notifications_used: "Notificações (≥ 85% usado)",
             notify_on_reset: "Avisar quando limite voltar",
             quit: "Sair",
-            tooltip_title: "TokenBar — Limites de IA",
+            tooltip_title_remaining: "TokenBar — % restante",
+            tooltip_title_used: "TokenBar — % usado",
             tooltip_hidden: "oculto",
         },
         ResolvedLocale::En => BackendStrings {
@@ -66,22 +70,39 @@ pub fn strings(locale: ResolvedLocale) -> BackendStrings {
             bar_mode_7d: "7 days (7d)",
             always_visible: "Always visible (ignore Auto-Hide)",
             autostart: "Start with Windows",
-            notifications: "Low quota alerts (≤ 15%)",
+            notifications_remaining: "Low quota alerts (≤ 15% left)",
+            notifications_used: "Low quota alerts (≥ 85% used)",
             notify_on_reset: "Notify when limit resets",
             quit: "Quit",
-            tooltip_title: "TokenBar — AI Usage Limits",
+            tooltip_title_remaining: "TokenBar — % left",
+            tooltip_title_used: "TokenBar — % used",
             tooltip_hidden: "hidden",
         },
     }
 }
 
+/// `pct` and `threshold` are remaining percentages, whatever `mode` shows.
 pub fn format_low_alert(
     locale: ResolvedLocale,
     provider_name: &str,
     display_label: &str,
     pct: i32,
     threshold: i32,
+    mode: PercentMode,
 ) -> (String, String) {
+    if mode == PercentMode::Used {
+        let (used, limit) = (100 - pct, 100 - threshold);
+        return match locale {
+            ResolvedLocale::PtBr => (
+                format!("TokenBar — {} com {}% usado", provider_name, used),
+                format!("A janela {} atingiu {}% usado (alerta ≥ {}%).", display_label, used, limit),
+            ),
+            ResolvedLocale::En => (
+                format!("TokenBar — {} at {}% used", provider_name, used),
+                format!("{} window reached {}% used (alert ≥ {}%).", display_label, used, limit),
+            ),
+        };
+    }
     match locale {
         ResolvedLocale::PtBr => (
             format!("TokenBar — {} em {}%", provider_name, pct),
@@ -105,15 +126,23 @@ pub fn format_reset_alert(
     provider_name: &str,
     display_label: &str,
     pct: i32,
+    mode: PercentMode,
 ) -> (String, String) {
+    let used = 100 - pct;
     match locale {
         ResolvedLocale::PtBr => (
             format!("TokenBar — {} ({}) resetado", provider_name, display_label),
-            format!("O limite {} voltou para {}% restante.", display_label, pct),
+            match mode {
+                PercentMode::Remaining => format!("O limite {} voltou para {}% restante.", display_label, pct),
+                PercentMode::Used => format!("O limite {} voltou para {}% usado.", display_label, used),
+            },
         ),
         ResolvedLocale::En => (
             format!("TokenBar — {} ({}) reset", provider_name, display_label),
-            format!("{} limit is back to {}% remaining.", display_label, pct),
+            match mode {
+                PercentMode::Remaining => format!("{} limit is back to {}% remaining.", display_label, pct),
+                PercentMode::Used => format!("{} limit is back to {}% used.", display_label, used),
+            },
         ),
     }
 }
@@ -216,12 +245,18 @@ mod tests {
 
     #[test]
     fn formats_localized_alerts() {
-        let (t_en, b_en) = format_reset_alert(ResolvedLocale::En, "Codex", "5h", 100);
+        let (t_en, b_en) = format_reset_alert(ResolvedLocale::En, "Codex", "5h", 100, PercentMode::Remaining);
         assert!(t_en.contains("reset"));
         assert!(b_en.contains("100% remaining"));
 
-        let (t_pt, b_pt) = format_low_alert(ResolvedLocale::PtBr, "Codex", "5h", 12, 15);
+        let (t_pt, b_pt) = format_low_alert(ResolvedLocale::PtBr, "Codex", "5h", 12, 15, PercentMode::Remaining);
         assert!(t_pt.contains("em 12%"));
         assert!(b_pt.contains("restante"));
+
+        let (title, body) = format_low_alert(ResolvedLocale::PtBr, "Codex", "5h", 12, 15, PercentMode::Used);
+        assert!(title.contains("88% usado"));
+        assert!(body.contains("88% usado") && body.contains("≥ 85%"));
+        let (_, body) = format_reset_alert(ResolvedLocale::En, "Codex", "5h", 100, PercentMode::Used);
+        assert!(body.contains("0% used"));
     }
 }

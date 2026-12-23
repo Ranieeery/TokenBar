@@ -1,6 +1,6 @@
 # TokenBar
 
-A lightweight **Windows 11** desktop app anchored to your taskbar that shows live AI usage limits (**remaining %**), complete with a dynamic System Tray icon and a native Quick Settings–style flyout panel.
+A lightweight **Windows 11** desktop app anchored to your taskbar that shows live AI usage limits (**remaining or used %**), complete with a dynamic System Tray icon and a native Quick Settings–style flyout panel.
 
 > Download the latest build from [GitHub Releases](https://github.com/Ranieeery/TokenBar/releases) (`setup.exe` recommended or `portable.exe`).
 
@@ -20,6 +20,7 @@ Zero OAuth token or cookie extraction — local and official paths only:
 - **60 FPS Auto-Hide sync** via `SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE)` + 95 ms fade/slide, plus an **Always visible** floating pill toggle.
 - **Smart Z-order**: stays right above the taskbar without climbing over Snipping Tool (`Win+Shift+S`), Start Menu, or fullscreen apps.
 - **`Auto / 5h / 7d` bar window selector**: if `7d` (or `30d`) hits `0%`, the bar overrides to `0%` until reset.
+- **Remaining or used**: show what is left (default) or what you have used, in the bar, panel, tray icon and alerts. Colors always follow what is left.
 - **Directional growth**: anchored left grows right; anchored right grows left. Includes a precision offset stepper (`±4 px`, `Shift: 1 px`, `Ctrl: 16 px`).
 - **Multi-monitor**: `Primary`, `Secondary`, or `Both`.
 - **Per-provider toggles** in the tray menu and `Settings` (hides the chip and pauses polling).

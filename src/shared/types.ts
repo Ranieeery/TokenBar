@@ -3,6 +3,7 @@ export type ProviderStatus = "ok" | "awaiting_data" | "not_configured" | "error"
 export type TaskbarPosition = "left" | "right";
 export type MonitorMode = "primary" | "secondary" | "all";
 export type BarWindowMode = "auto" | "five_hour" | "seven_day";
+export type PercentMode = "remaining" | "used";
 export type ThemeKind = "dark" | "light";
 export type LanguagePreference = "auto" | "en" | "pt_br";
 export type ResolvedLocale = "en" | "pt_br";
@@ -64,6 +65,7 @@ export interface AppSettings {
   providers: ProviderToggles;
   taskbar_position: TaskbarPosition;
   bar_window_mode: BarWindowMode;
+  percent_mode: PercentMode;
   offset_x: number;
   always_visible: boolean;
   monitor_mode: MonitorMode;
@@ -80,6 +82,7 @@ export interface SettingsPatch {
   providers?: ProviderToggles;
   taskbar_position?: TaskbarPosition;
   bar_window_mode?: BarWindowMode;
+  percent_mode?: PercentMode;
   offset_x?: number;
   always_visible?: boolean;
   monitor_mode?: MonitorMode;

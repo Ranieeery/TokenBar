@@ -81,6 +81,7 @@ impl AlertTracker {
                                 &provider.display_name,
                                 &display_label,
                                 pct,
+                                settings.percent_mode,
                             );
                             to_notify.push(PendingAlert { title, body });
                         }
@@ -156,6 +157,7 @@ impl AlertTracker {
                             &display_label,
                             pct,
                             threshold.round() as i32,
+                            settings.percent_mode,
                         );
                         to_notify.push(PendingAlert { title, body });
                     }

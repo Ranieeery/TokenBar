@@ -1,4 +1,4 @@
-import type { BarWindowMode, ResolvedLocale } from "./types";
+import type { BarWindowMode, PercentMode, ResolvedLocale } from "./types";
 
 export interface UiStrings {
   htmlLang: string;
@@ -16,7 +16,11 @@ export interface UiStrings {
   alwaysVisible: string;
   alwaysVisibleSub: string;
   alwaysVisibleTip: string;
-  barModeTips: Record<BarWindowMode, string>;
+  barModeTips: Record<PercentMode, Record<BarWindowMode, string>>;
+  percentShown: string;
+  percentShownSub: string;
+  percentOptions: Record<PercentMode, string>;
+  percentWord: Record<PercentMode, string>;
   activeProviders: string;
   hideAndPause: string;
   enableProvider: string;
@@ -40,7 +44,7 @@ export interface UiStrings {
   language: string;
   languageAuto: string;
   startWithWindows: string;
-  lowAlert: (threshold: number) => string;
+  lowAlert: (threshold: number, mode: PercentMode) => string;
   resetAlert: string;
   resetAlertSub: string;
   claudeIntegration: string;
@@ -98,10 +102,21 @@ const EN: UiStrings = {
   alwaysVisibleSub: "Ignore Auto-Hide (hides in fullscreen)",
   alwaysVisibleTip: "Always visible (ignore Auto-Hide)",
   barModeTips: {
-    auto: "Shows the lowest limit",
-    five_hour: "Shows the 5h limit, or 0% while 7d is used up",
-    seven_day: "Shows the 7d limit",
+    remaining: {
+      auto: "Shows the lowest limit",
+      five_hour: "Shows the 5h limit, or 0% while 7d is used up",
+      seven_day: "Shows the 7d limit",
+    },
+    used: {
+      auto: "Shows the most used limit",
+      five_hour: "Shows the 5h limit, or 100% while 7d is used up",
+      seven_day: "Shows the 7d limit",
+    },
   },
+  percentShown: "Percentage shown",
+  percentShownSub: "In the bar, panel and alerts",
+  percentOptions: { remaining: "Left", used: "Used" },
+  percentWord: { remaining: "left", used: "used" },
   activeProviders: "Active providers",
   hideAndPause: "Hide and pause",
   enableProvider: "Enable provider",
@@ -125,7 +140,8 @@ const EN: UiStrings = {
   language: "Language",
   languageAuto: "Auto (Windows)",
   startWithWindows: "Start with Windows",
-  lowAlert: (th) => `Low quota alert (≤ ${th}%)`,
+  lowAlert: (th, mode) =>
+    mode === "used" ? `Low quota alert (≥ ${100 - th}% used)` : `Low quota alert (≤ ${th}% left)`,
   resetAlert: "Notify when limit resets",
   resetAlertSub: "One-time toast after 5h or 7d resets",
   claudeIntegration: "Claude Code integration",
@@ -186,10 +202,21 @@ const PT_BR: UiStrings = {
   alwaysVisibleSub: "Ignora Auto-Hide (oculta em tela cheia)",
   alwaysVisibleTip: "Sempre visível (ignorar Auto-Hide)",
   barModeTips: {
-    auto: "Mostra o limite mais baixo",
-    five_hour: "Mostra o limite de 5h, ou 0% se o de 7d zerar",
-    seven_day: "Mostra o limite de 7d",
+    remaining: {
+      auto: "Mostra o limite mais baixo",
+      five_hour: "Mostra o limite de 5h, ou 0% se o de 7d zerar",
+      seven_day: "Mostra o limite de 7d",
+    },
+    used: {
+      auto: "Mostra o limite mais usado",
+      five_hour: "Mostra o limite de 5h, ou 100% se o de 7d esgotar",
+      seven_day: "Mostra o limite de 7d",
+    },
   },
+  percentShown: "Porcentagem exibida",
+  percentShownSub: "Na barra, no painel e nos avisos",
+  percentOptions: { remaining: "Restante", used: "Usado" },
+  percentWord: { remaining: "restante", used: "usado" },
   activeProviders: "Provedores ativos",
   hideAndPause: "Ocultar e pausar",
   enableProvider: "Ativar provedor",
@@ -213,7 +240,10 @@ const PT_BR: UiStrings = {
   language: "Idioma",
   languageAuto: "Auto (Windows)",
   startWithWindows: "Iniciar com o Windows",
-  lowAlert: (th) => `Alerta de limite baixo (≤ ${th}%)`,
+  lowAlert: (th, mode) =>
+    mode === "used"
+      ? `Alerta de limite baixo (≥ ${100 - th}% usado)`
+      : `Alerta de limite baixo (≤ ${th}% restante)`,
   resetAlert: "Avisar quando o limite voltar",
   resetAlertSub: "Toast único após resetar 5h ou 7d",
   claudeIntegration: "Integração Claude Code",

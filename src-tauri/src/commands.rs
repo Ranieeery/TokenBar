@@ -564,6 +564,9 @@ fn apply_settings_patch(settings: &mut AppSettings, patch: SettingsPatch) {
     if let Some(bm) = patch.bar_window_mode {
         settings.bar_window_mode = bm;
     }
+    if let Some(pm) = patch.percent_mode {
+        settings.percent_mode = pm;
+    }
     if let Some(off) = patch.offset_x {
         settings.offset_x = off.clamp(-800, 800);
     }
@@ -904,7 +907,7 @@ pub fn init_defaults_and_data_dir(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::LanguagePreference;
+    use crate::models::{LanguagePreference, PercentMode};
 
     #[test]
     fn settings_patch_changes_only_what_it_names() {
@@ -915,11 +918,13 @@ mod tests {
                 offset_x: Some(5000),
                 language: Some(LanguagePreference::PtBr),
                 autostart_enabled: Some(false),
+                percent_mode: Some(PercentMode::Used),
                 ..Default::default()
             },
         );
         assert_eq!(settings.offset_x, 800); // clamped
         assert_eq!(settings.language, LanguagePreference::PtBr);
+        assert_eq!(settings.percent_mode, PercentMode::Used);
         assert!(!settings.autostart_enabled);
         assert!(settings.autostart_initialized);
 
