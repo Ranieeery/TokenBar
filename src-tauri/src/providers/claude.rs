@@ -280,6 +280,18 @@ fn parse_claude_window(obj: &Value, id: &str, label: &str, window_minutes: u32, 
     Some(w)
 }
 
+/// When the limits really arrived. Claude Code also redraws an idle statusLine (a window expired, the
+/// permission mode changed...) with the limits of its last request, so the file time can be hours late.
+fn last_request_unix(statusline: &Value) -> Option<i64> {
+    let cache = statusline.get("prompt_cache")?;
+    let ttl = match cache.get("ttl")?.as_str()? {
+        "5m" => 300,
+        "1h" => 3600,
+        _ => return None,
+    };
+    Some(cache.get("expires_at")?.as_i64()? - ttl)
+}
+
 pub fn parse_claude_statusline(
     raw: &str,
     file_mtime_unix: i64,
@@ -326,7 +338,8 @@ pub fn parse_claude_statusline(
     }
 
     let (critical_remaining, critical_window_label) = compute_critical(&windows, &[]);
-    let is_stale = (now - file_mtime_unix) > STALE_SECONDS;
+    let updated_at = last_request_unix(&val).map_or(file_mtime_unix, |ts| ts.min(file_mtime_unix));
+    let is_stale = (now - updated_at) > STALE_SECONDS;
 
     ProviderSnapshot {
         id: ProviderId::Claude,
@@ -341,7 +354,7 @@ pub fn parse_claude_statusline(
         groups: Vec::new(),
         plan_type: None,
         source: Some("statusLine".to_string()),
-        updated_at_unix: Some(file_mtime_unix),
+        updated_at_unix: Some(updated_at),
         is_stale,
     }
 }
@@ -466,6 +479,27 @@ mod tests {
         assert!((snap.windows[0].remaining_percent - 100.0).abs() < 0.01);
         assert!((snap.windows[1].remaining_percent - 70.0).abs() < 0.01);
         assert!((snap.critical_remaining.unwrap() - 70.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn redrawn_statusline_keeps_the_time_of_its_last_request() {
+        // An idle terminal redraws when its 5h window expires: same old 7d limit, 5h dropped
+        let sample = |expires_at: &str| {
+            format!(
+                r#"{{"prompt_cache": {{"warm": false, "ttl": "1h", "expires_at": {expires_at}}},
+                "rate_limits": {{"seven_day": {{"used_percentage": 62, "resets_at": 2000500000}}}}}}"#
+            )
+        };
+        let read = |expires_at: &str| {
+            parse_claude_statusline(&sample(expires_at), 2000000000, 2000000010, true)
+        };
+        let old = read("1999980000");
+        assert_eq!(old.updated_at_unix, Some(1999976400));
+        assert!(old.is_stale);
+
+        // Unknown request time, or one after the file was written: keep the file time
+        assert_eq!(read("null").updated_at_unix, Some(2000000000));
+        assert_eq!(read("2000009999").updated_at_unix, Some(2000000000));
     }
 
     #[test]
