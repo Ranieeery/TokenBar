@@ -23,6 +23,43 @@ pub fn widget_width_for_count(enabled_count: usize) -> i32 {
     }
 }
 
+/// How long the panel stays open without being used, focused or not.
+const PANEL_IDLE_CLOSE: Duration = Duration::from_secs(3);
+
+/// Clicks this soon after a screen capture still belong to the capture.
+const CAPTURE_SETTLE: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy)]
+struct PanelWatch {
+    capturing: bool,
+    /// Time since the screen capture was last in front, if it was.
+    since_capture: Option<Duration>,
+    clicked_outside: bool,
+    /// Time since the panel was last used: mouse or keyboard input on it, or a capture.
+    unused_for: Duration,
+}
+
+/// Whether an open panel should close: at once on a click outside of it, or after
+/// some seconds without use. Never while the Windows screen capture is
+/// open, so the panel can be captured.
+fn panel_should_close(w: PanelWatch) -> bool {
+    if w.capturing {
+        return false;
+    }
+    let click_counts = w.since_capture.is_none_or(|t| t >= CAPTURE_SETTLE);
+    (w.clicked_outside && click_counts) || w.unused_for >= PANEL_IDLE_CLOSE
+}
+
+/// The capture overlay is a topmost window; the Snipping Tool editor, which
+/// runs from the same executable, is not.
+fn is_capture_overlay(exe: &str, topmost: bool) -> bool {
+    match exe {
+        "screenclippinghost.exe" => true,
+        "snippingtool.exe" => topmost,
+        _ => false,
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use super::*;
@@ -50,15 +87,18 @@ mod platform {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
     use windows::Win32::UI::Shell::{
         SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
+        DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos,
         GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
         GetWindowThreadProcessId, IsWindow, IsWindowVisible, MsgWaitForMultipleObjects,
         PeekMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-        EVENT_OBJECT_LOCATIONCHANGE, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST, MSG,
+        WindowFromPoint, EVENT_OBJECT_LOCATIONCHANGE, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST, MSG,
         OBJID_WINDOW, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING,
         SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
         WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION, WS_EX_NOACTIVATE,
@@ -1077,6 +1117,7 @@ mod platform {
         }
         let _ = panel.show();
         let _ = panel.set_focus();
+        watch_open_panel(app);
         origin
     }
 
@@ -1084,6 +1125,137 @@ mod platform {
         if let Some(panel) = app.get_webview_window("panel") {
             let _ = panel.hide();
         }
+    }
+
+    fn window_pid(hwnd: HWND) -> u32 {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        pid
+    }
+
+    fn is_capturing_screen() -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let topmost = (GetWindowLongPtrW(fg, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            process_exe_name(window_pid(fg)).is_some_and(|exe| is_capture_overlay(&exe, topmost))
+        }
+    }
+
+    /// Whether a mouse button is down now, and whether one was pressed since the last call.
+    fn mouse_buttons() -> (bool, bool) {
+        let mut down = false;
+        let mut pressed = false;
+        for key in [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON] {
+            let state = unsafe { GetAsyncKeyState(key.0 as i32) } as u16;
+            down |= state & 0x8000 != 0;
+            pressed |= state & 1 != 0;
+        }
+        (down, down || pressed)
+    }
+
+    /// Changes with every mouse or keyboard input, in any window.
+    fn last_input_tick() -> u32 {
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        let _ = unsafe { GetLastInputInfo(&mut info) };
+        info.dwTime
+    }
+
+    fn pointer_position() -> POINT {
+        let mut pt = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut pt) };
+        pt
+    }
+
+    /// Whether the pointer is over the panel and whether it is over any of our windows:
+    /// the bar and the tray menu handle their own clicks, and a dropdown list of the
+    /// panel is a separate WebView2 window.
+    fn pointer_target(panel: HWND, pt: POINT) -> (bool, bool) {
+        unsafe {
+            let root = GetAncestor(WindowFromPoint(pt), GA_ROOTOWNER);
+            if root == panel {
+                return (true, true);
+            }
+            let pid = window_pid(root);
+            let dropdown = process_exe_name(pid).as_deref() == Some("msedgewebview2.exe");
+            (dropdown, dropdown || pid == GetCurrentProcessId())
+        }
+    }
+
+    static PANEL_WATCH_ID: AtomicU64 = AtomicU64::new(0);
+    /// When a click outside last closed the panel, in `monotonic_ms`.
+    static CLICK_CLOSED_MS: AtomicU64 = AtomicU64::new(0);
+
+    /// Whether the click being handled is the one that has just closed the panel, so
+    /// that clicking the tray icon closes it instead of opening it again.
+    pub fn panel_just_closed_by_click() -> bool {
+        let closed = CLICK_CLOSED_MS.load(Ordering::Acquire);
+        closed != 0 && monotonic_ms().saturating_sub(closed) < 500
+    }
+
+    /// Follows an open panel until it closes. See `panel_should_close`.
+    fn watch_open_panel(app: &AppHandle) {
+        let id = PANEL_WATCH_ID.fetch_add(1, Ordering::AcqRel) + 1;
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let Some(hwnd) = app.get_webview_window("panel").and_then(|p| raw_hwnd_to_win(&p))
+            else {
+                return;
+            };
+            // Clicks from before the panel opened don't count
+            let (mut was_down, _) = mouse_buttons();
+            let mut last_input = last_input_tick();
+            let mut last_pointer = pointer_position();
+            let mut last_used = Instant::now();
+            let mut last_capture: Option<Instant> = None;
+            loop {
+                std::thread::sleep(Duration::from_millis(30));
+                let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+                if !visible || PANEL_WATCH_ID.load(Ordering::Acquire) != id {
+                    return;
+                }
+
+                let (down, pressed) = mouse_buttons();
+                let clicked = pressed && !was_down;
+                was_down = down;
+
+                let capturing = is_capturing_screen();
+                if capturing {
+                    last_capture = Some(Instant::now());
+                }
+                let pointer = pointer_position();
+                let (over_panel, over_own_window) = pointer_target(hwnd, pointer);
+                let focused = unsafe { GetForegroundWindow() } == hwnd;
+                let input = last_input_tick();
+                // Input with the pointer still and elsewhere is typing in the focused panel
+                let used = input != last_input
+                    && (over_panel || (focused && pointer == last_pointer));
+                last_input = input;
+                last_pointer = pointer;
+                if capturing || used {
+                    last_used = Instant::now();
+                }
+
+                let clicked_outside = clicked && !over_own_window;
+                if panel_should_close(PanelWatch {
+                    capturing,
+                    since_capture: last_capture.map(|t| t.elapsed()),
+                    clicked_outside,
+                    unused_for: last_used.elapsed(),
+                }) {
+                    if clicked_outside {
+                        CLICK_CLOSED_MS.store(monotonic_ms(), Ordering::Release);
+                    }
+                    hide_panel(&app);
+                    return;
+                }
+            }
+        });
     }
 
     pub fn ensure_panel_topmost_no_resize(app: &AppHandle) {
@@ -1143,6 +1315,10 @@ mod platform {
         }
     }
 
+    pub fn panel_just_closed_by_click() -> bool {
+        false
+    }
+
     pub fn configure_widget_hwnd(_window: &tauri::WebviewWindow) {}
     pub fn configure_panel_hwnd(_window: &tauri::WebviewWindow) {}
     pub fn ensure_panel_topmost_no_resize(_app: &AppHandle) {}
@@ -1150,6 +1326,60 @@ mod platform {
 
 pub use platform::{
     configure_panel_hwnd, configure_widget_hwnd, detect_system_theme,
-    ensure_panel_topmost_no_resize, enumerate_monitors, hide_panel, position_and_show_panel,
-    spawn_positioner_thread,
+    ensure_panel_topmost_no_resize, enumerate_monitors, hide_panel, panel_just_closed_by_click,
+    position_and_show_panel, spawn_positioner_thread,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IN_USE: PanelWatch = PanelWatch {
+        capturing: false,
+        since_capture: None,
+        clicked_outside: false,
+        unused_for: Duration::ZERO,
+    };
+
+    #[test]
+    fn panel_closes_at_once_on_a_click_outside() {
+        assert!(!panel_should_close(IN_USE));
+        assert!(panel_should_close(PanelWatch { clicked_outside: true, ..IN_USE }));
+    }
+
+    #[test]
+    fn unused_panel_closes_after_three_seconds() {
+        let unused = |ms| PanelWatch { unused_for: Duration::from_millis(ms), ..IN_USE };
+        assert!(!panel_should_close(unused(2_900)));
+        assert!(panel_should_close(unused(3_000)));
+    }
+
+    #[test]
+    fn panel_stays_open_during_a_screen_capture() {
+        assert!(!panel_should_close(PanelWatch {
+            capturing: true,
+            since_capture: Some(Duration::ZERO),
+            clicked_outside: true,
+            unused_for: Duration::from_secs(60),
+        }));
+    }
+
+    #[test]
+    fn the_click_that_ends_a_capture_does_not_close_the_panel() {
+        let click = |ms| PanelWatch {
+            since_capture: Some(Duration::from_millis(ms)),
+            clicked_outside: true,
+            ..IN_USE
+        };
+        assert!(!panel_should_close(click(30)));
+        assert!(panel_should_close(click(1_000)));
+    }
+
+    #[test]
+    fn only_the_capture_overlay_counts_as_a_capture() {
+        assert!(is_capture_overlay("snippingtool.exe", true));
+        assert!(is_capture_overlay("screenclippinghost.exe", false));
+        assert!(!is_capture_overlay("snippingtool.exe", false));
+        assert!(!is_capture_overlay("explorer.exe", true));
+    }
+}

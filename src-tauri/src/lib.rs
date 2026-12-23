@@ -25,12 +25,12 @@ use notify::{Event, RecursiveMode, Watcher};
 use providers::claude::STATUSLINE_FILENAME;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use tauri::{Manager, WindowEvent};
+use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 #[cfg(not(debug_assertions))]
 use tauri_plugin_autostart::ManagerExt;
 use tray::build_tray;
-use win32::{configure_panel_hwnd, configure_widget_hwnd, hide_panel as win32_hide_panel, spawn_positioner_thread};
+use win32::{configure_panel_hwnd, configure_widget_hwnd, spawn_positioner_thread};
 
 /// Calls `reload` for matching events at most once per `interval`. Events inside the interval
 /// are coalesced into one trailing reload, so the last write of a burst is never missed.
@@ -293,21 +293,6 @@ pub fn run() {
             }
             if let Some(p) = handle.get_webview_window("panel") {
                 configure_panel_hwnd(&p);
-                let panel_app = handle.clone();
-                p.on_window_event(move |event| {
-                    if let WindowEvent::Focused(false) = event {
-                        let recently_opened = panel_app
-                            .state::<AppState>()
-                            .panel_last_opened
-                            .read()
-                            .ok()
-                            .and_then(|g| *g)
-                            .is_some_and(|t| t.elapsed() < Duration::from_millis(220));
-                        if !recently_opened {
-                            win32_hide_panel(&panel_app);
-                        }
-                    }
-                });
             }
 
             let initial_snap = handle.state::<AppState>().build_snapshot();

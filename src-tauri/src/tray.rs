@@ -342,6 +342,10 @@ pub fn build_tray(
                 ..
             } = event
             {
+                // Pressing the button already closed an open panel
+                if crate::win32::panel_just_closed_by_click() {
+                    return;
+                }
                 let app = tray.app_handle().clone();
                 crate::commands::toggle_panel_internal(&app, PanelSource::Tray, None);
             }
