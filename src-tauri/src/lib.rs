@@ -148,17 +148,15 @@ fn spawn_background_pollers(app: tauri::AppHandle) {
         }
     });
 
-    // Claude `/usage` CLI fallback every 10 minutes (auto-skips if statusLine is fresh)
+    // Claude `/usage` CLI fallback every 10 minutes. While another reading (statusLine, manual
+    // refresh) is still fresh, look again in 1 minute: waiting 10 more would leave it 19 min old.
     let app_cld = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(600));
-        interval.tick().await;
+        let mut wait_secs = 60;
         loop {
-            interval.tick().await;
-            let s = current_settings(&app_cld);
-            if s.providers.claude && s.claude_usage_fallback {
-                poll_claude_usage_fallback(&app_cld, false).await;
-            }
+            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            let ran = poll_claude_usage_fallback(&app_cld, false).await;
+            wait_secs = if ran { 600 } else { 60 };
         }
     });
 

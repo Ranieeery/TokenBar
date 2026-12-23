@@ -279,11 +279,12 @@ impl Drop for BusyGuard {
     }
 }
 
-pub async fn poll_claude_usage_fallback(app: &AppHandle, force: bool) {
+/// Returns whether the CLI ran, even if it failed.
+pub async fn poll_claude_usage_fallback(app: &AppHandle, force: bool) -> bool {
     let settings = current_settings(app);
     let enabled = settings.providers.claude;
     if !enabled || !settings.claude_usage_fallback {
-        return;
+        return false;
     }
 
     let now = now_unix();
@@ -295,18 +296,18 @@ pub async fn poll_claude_usage_fallback(app: &AppHandle, force: bool) {
     };
 
     if skip {
-        return;
+        return false;
     }
     if busy_flag
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
-        return;
+        return false;
     }
     let _guard = BusyGuard(busy_flag);
 
     let Some(exe) = find_claude_exe() else {
-        return;
+        return false;
     };
     let started_at = now_unix();
 
@@ -340,6 +341,7 @@ pub async fn poll_claude_usage_fallback(app: &AppHandle, force: bool) {
         }
     }
     let _ = emit_and_sync(app);
+    true
 }
 
 pub async fn poll_codex_rpc_and_update(app: &AppHandle) {
