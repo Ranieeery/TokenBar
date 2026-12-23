@@ -140,6 +140,7 @@ mod tests {
         assert!(!is_newer_version("0.1.1", "v0.1.1"));
         assert!(!is_newer_version("0.1.1", "v0.1.0"));
         assert!(is_newer_version("0.1.9", "0.2.0"));
+        assert!(is_newer_version("0.1.9", "v0.1.10"));
         assert!(is_newer_version("0.1.1", "v1.0.0"));
         assert!(!is_newer_version("0.1.1", "invalid"));
     }
